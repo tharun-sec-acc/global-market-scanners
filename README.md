@@ -51,6 +51,8 @@ across 19 markets, and a Cassandra/Kafka/Flink data backbone.
 | **Data backbone** | `market_store.py` (Cassandra), `stream_pipeline.py` (Kafka), `flink_screens.py`, `cdc/` | Persistent OHLC cache, streaming, CDC |
 | **Utilities** | `market_holidays.py`, `market_data_cache.py`, `stock_utils.py`, `marketdata.py` | Trading calendars, caching, shared reusable blocks |
 | **Write surface (CRUD)** | `watchlist_store.py` (+ `serve.py` REST) | Versioned CRUD for watchlists — append-only, full history, soft-delete/restore/time-travel |
+| **Screener engine (US + India)** | `screener/` (vendored package) | Full screen/backtest CLI ported from the standalone `screener` project — see below |
+| **APEX intelligence engine** | `apex/` | Always-on India+US monitoring: security master, 21 workers, Ollama AI layer, prediction ledger, FastAPI dashboard — see below |
 
 ---
 
@@ -142,12 +144,88 @@ classification → fundamentals on breakout candidates → styled Excel export**
 
 ---
 
+## The vendored screener engine (`screener/`)
+
+The `screener/` directory is a vendored copy of the standalone
+[`screener`](https://github.com/KarneeshkarV/screener) CLI (US + India equities),
+merged into this repo so the global platform gains its rigorous backtesting and
+screening surface. It is self-contained: all state lives under `~/.screener/`
+and it shares this repo's `yfinance` price path.
+
+```bash
+python -m screener --help
+python -m screener screen -m us -c ema -n 30
+python -m screener conviction AAPL -m us
+python -m screener backtest-rolling -m us --years 2 --strategy rs_breakout --top 10
+python -m screener backtest-monte-carlo -m india --years 1 --strategy momentum_12_1
+python -m screener options snapshot -m us --tickers AAPL,NVDA
+python -m screener earnings-pead -m india --years 3
+python -m screener optimize --strategy rs_breakout --grid ...   # grid → walk-forward → Monte Carlo
+```
+
+Command groups: `screen`, `conviction`, `garp`, `rs-breakout`, `mark-minervini`,
+`unusual-volume`, `operator-scan`, `promoter-buys`, `institutional`, `filings`,
+`seasonality`, `sector-rotation`, `index-inclusion`, `universes`,
+`backtest-historical`, `backtest-rolling`, `backtest-monte-carlo`,
+`factor-tearsheet`, `earnings-backtest`, `earnings-pead`, `options`, `optimize`,
+`history`, `history-backup`, `usage-report`, `cache`.
+
+Dependencies are listed under "Vendored screener engine" in
+[`requirements.txt`](requirements.txt). Optional extras map to features:
+`tradingview-screener` (the `screen` command), `openscreener` (India
+fundamentals/GARP), `jugaad-data` (NSE bhavcopy: `unusual-volume`,
+`operator-scan`), `libsql-client` (`history-backup` to Turso). `FMP_API_KEY`
+in `.env` enables US smart-money/filings/earnings-calendar data.
+
+Windows note: set `PYTHONUTF8=1` (or run with `-X utf8`) — some help/report
+strings contain non-CP1252 characters. The on-disk panel lock in
+`screener/cache.py` uses `msvcrt` on Windows and `fcntl` on POSIX.
+
+---
+
+## APEX — always-on market intelligence (`apex/`)
+
+APEX is a dual-market (India + US) intelligence layer built on top of this
+repo: a unified security master (~18k securities), 21 scheduled workers
+(universe sync, price ingestion, news/RSS, SEC/NSE filings, entity
+resolution, Ollama classification, technical/fundamental/volume/regime
+analysis, opportunity scoring, prediction ledger, alerts, health), a
+FastAPI dashboard, and walk-forward prediction validation. Local-first,
+SQLite + parquet, no paid LLM (Ollama), no order placement — research and
+decision support only.
+
+```bash
+python -m apex init-db                 # create schema (SQLite at data/apex.db)
+python -m apex workers                 # list the 21 workers
+python -m apex worker rss_collection --once
+python -m apex worker security_universe --once
+python -m apex worker filings_us --once
+python -m apex api                     # FastAPI dashboard on :8000
+```
+
+Worker state (heartbeats, checkpoints, retries) lives in `data/`; prices in
+`data/prices/*.parquet`. Architecture, provider audit, known limitations and
+licence audit are in [`docs/`](docs/) (`REPOSITORY_AUDIT.md`,
+`REUSE_MATRIX.md`, `DATA_PROVIDER_AUDIT.md`, `KNOWN_LIMITATIONS.md`,
+`LICENCE_AND_DEPENDENCY_AUDIT.md`).
+
+Ops scripts (Linux/macOS; systemd units for the laptop) live in
+[`apex/deploy/`](apex/deploy/): `install.sh`, `start.sh`, `stop.sh`,
+`restart.sh`, `status.sh`, `health_check.sh`, `backup.sh`, `restore.sh`,
+`apex.env.example`, `apex-scheduler.service`, `apex-api.service`,
+`apex-worker@.service`, `apex-backup.timer`. Alerts push to Telegram
+(`APEX_TELEGRAM_BOT_TOKEN`/`APEX_TELEGRAM_CHAT_ID`) or ntfy.sh
+(`APEX_NTFY_URL`) in addition to the dashboard.
+
+---
+
 ## Install & requirements
 
 ```bash
 pip install -r requirements.txt
 ```
-Python 3.9+. Core: pandas, numpy, pyarrow, scikit-learn, yfinance, openpyxl. Market
+Python 3.9+ for the scanners; the vendored `screener/` engine needs **3.11+**.
+Core: pandas, numpy, pyarrow, scikit-learn, yfinance, openpyxl. Market
 libs: nsepython, bseindia, kabupy, pykrx. Optional data backbone: cassandra-driver,
 confluent-kafka, apache-flink (servers via `brew install cassandra kafka apache-flink`).
 See [`requirements.txt`](requirements.txt) and [INFRA.md](INFRA.md).
