@@ -1,0 +1,17 @@
+[Unit]
+Description=APEX API + dashboard
+After=network-online.target apex-scheduler.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/YOU/global-market-scanners
+Environment=PYTHONUTF8=1
+EnvironmentFile=-/home/YOU/global-market-scanners/.env
+ExecStart=/home/YOU/global-market-scanners/.venv/bin/python -m apex api --host 127.0.0.1 --port 8700
+Restart=always
+RestartSec=30
+MemoryMax=1G
+
+[Install]
+WantedBy=default.target

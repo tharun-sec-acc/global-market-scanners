@@ -1,0 +1,25 @@
+# APEX systemd units — laptop deployment template.
+# Install: copy to ~/.config/systemd/user/, run `systemctl --user daemon-reload`,
+# `systemctl --user enable --now apex-scheduler apex-api`, and
+# `loginctl enable-linger $USER` so units run without an active session.
+
+[Unit]
+Description=APEX scheduler (all workers)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/YOU/global-market-scanners
+Environment=PYTHONUTF8=1
+EnvironmentFile=-/home/YOU/global-market-scanners/.env
+ExecStart=/home/YOU/global-market-scanners/.venv/bin/python -m apex run
+Restart=always
+RestartSec=30
+# Constrained-hardware limits (i5-1155G7 / 16GB)
+MemoryMax=6G
+CPUQuota=300%
+Nice=10
+
+[Install]
+WantedBy=default.target

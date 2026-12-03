@@ -1,0 +1,26 @@
+[Unit]
+Description=APEX scheduler — all market-intelligence workers
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=%I
+WorkingDirectory=/opt/global-market-scanners
+EnvironmentFile=/opt/global-market-scanners/.env
+ExecStart=/opt/global-market-scanners/.venv/bin/python -m apex run
+Restart=always
+RestartSec=30
+# Laptop budget: keep the scheduler from starving interactive use
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
+# Memory ceiling — degrade, don't crash the box (16GB target)
+MemoryMax=6G
+# Persistent logs via journald
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=apex-scheduler
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+"""Shared technical indicators used by research strategies.
+
+Indicators self-register via ``@indicator(...)`` in plugin modules under
+``screener.indicators.plugins``. Importing this package triggers discovery.
+"""
+
+from screener.indicators.registry import (
+    IndicatorFn,
+    indicator,
+    registry,
+)
+
+__all__ = ["IndicatorFn", "indicator", "registry"]

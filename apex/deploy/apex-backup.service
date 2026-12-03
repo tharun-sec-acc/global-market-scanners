@@ -1,0 +1,10 @@
+[Unit]
+Description=APEX nightly backup (SQLite snapshot + parquet payload)
+
+[Service]
+Type=oneshot
+User=%I
+WorkingDirectory=/opt/global-market-scanners
+ExecStart=/opt/global-market-scanners/apex/deploy/backup.sh /opt/backups/apex-%Y%m%d
+Nice=19
+IOSchedulingClass=idle

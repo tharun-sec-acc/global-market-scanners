@@ -1,0 +1,32 @@
+# APEX optional dev services — the engine runs fine on SQLite + parquet
+# (default). Use this compose file only if you want the spec's PostgreSQL /
+# Redis topology locally.
+#
+#   docker compose up -d postgres redis
+#   APEX_DATABASE_URL=postgresql+psycopg://apex:apex@localhost:5432/apex
+#
+# NOTE: apex/db.py currently defaults to SQLite; switching the URL requires
+# psycopg installed and `alembic upgrade head` (see apex/migrations).
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: apex
+      POSTGRES_PASSWORD: apex
+      POSTGRES_DB: apex
+    ports:
+      - "5432:5432"
+    volumes:
+      - apex_pg:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - apex_redis:/data
+
+volumes:
+  apex_pg:
+  apex_redis:

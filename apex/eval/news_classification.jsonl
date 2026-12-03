@@ -1,0 +1,40 @@
+﻿{"id": "ecb001", "text": "Boris VujÄiÄ‡: Resilience in an age of shocks: lessons from central and eastern Europe", "publisher": "ecb-press", "gold": {"event_type": "macro", "relevant": true}}
+{"id": "ecb002", "text": "ECB and Sveriges Riksbank conclude agreement for Sweden to join T2", "publisher": "ecb-press", "gold": {"event_type": "regulatory", "relevant": true}}
+{"id": "ecb003", "text": "Decisions taken by the Governing Council of the ECB (in addition to decisions setting interest rates)", "publisher": "ecb-press", "gold": {"event_type": "macro", "relevant": true}}
+{"id": "ecb004", "text": "Boris VujÄiÄ‡: Interview with Kurier", "publisher": "ecb-press", "gold": {"event_type": "other", "relevant": false}}
+{"id": "ecb005", "text": "Philip R. Lane: The euro yield curve: 2026 versus 2019", "publisher": "ecb-press", "gold": {"event_type": "macro", "relevant": true}}
+{"id": "ecb006", "text": "Boris VujÄiÄ‡: Effective macroprudential policy in an uncertain world", "publisher": "ecb-press", "gold": {"event_type": "macro", "relevant": true}}
+{"id": "ecb007", "text": "ECB publishes new digital euro progress report", "publisher": "ecb-press", "gold": {"event_type": "regulatory", "relevant": true}}
+{"id": "ecb008", "text": "Philip R. Lane: Interview with Die Zeit", "publisher": "ecb-press", "gold": {"event_type": "other", "relevant": false}}
+{"id": "sec001", "text": "SEC Proposes Amendments to Expand Responsible Retailization of Private Markets", "publisher": "sec-press", "gold": {"event_type": "regulatory", "relevant": true}}
+{"id": "sec002", "text": "SEC Charges Two Individuals With Orchestrating Fraud Scheme That Targeted Veterans", "publisher": "sec-press", "gold": {"event_type": "enforcement", "relevant": true}}
+{"id": "sec003", "text": "SEC Charges Meyer Global Management and Its CEO With Defrauding Retail Investors in Private Funds That He Controlled", "publisher": "sec-press", "gold": {"event_type": "enforcement", "relevant": true}}
+{"id": "sec004", "text": "SEC's Division of Examinations Announces New Exam Handbook", "publisher": "sec-press", "gold": {"event_type": "regulatory", "relevant": false}}
+{"id": "sec005", "text": "SEC Proposes Expanding Securities Eligible for Cross Trading by Registered Funds", "publisher": "sec-press", "gold": {"event_type": "regulatory", "relevant": true}}
+{"id": "sec006", "text": "SEC to Host Virtual National Compliance Outreach Seminar for Investment Companies and Investment Advisers", "publisher": "sec-press", "gold": {"event_type": "other", "relevant": false}}
+{"id": "sec007", "text": "SEC Seeks Final Judgment Against Former Western Asset Co-CIO Ken Leech in Cherry Picking Case", "publisher": "sec-press", "gold": {"event_type": "enforcement", "relevant": true}}
+{"id": "sec008", "text": "SEC Announces Fiscal Year 2027 Examination Priorities", "publisher": "sec-press", "gold": {"event_type": "regulatory", "relevant": false}}
+{"id": "sec009", "text": "Two Entities Charged in $130 Million Fraud Scheme That Used False SEC Filings to Boost Investor Confidence", "publisher": "sec-press", "gold": {"event_type": "enforcement", "relevant": true}}
+{"id": "sec010", "text": "SEC Proposes Executive and Director Compensation Disclosure Reforms", "publisher": "sec-press", "gold": {"event_type": "regulatory", "relevant": true}}
+{"id": "sec011", "text": "SEC: Eight Entities Used Fake Crypto Asset Trading Platforms to Steal More Than $37 Million From U.S. Investors", "publisher": "sec-press", "gold": {"event_type": "enforcement", "relevant": true}}
+{"id": "sec012", "text": "SEC Charges Indianapolis-Based Backward Hat Capital and Its Co-Founders With $560 Million Dollar Offering Fraud", "publisher": "sec-press", "gold": {"event_type": "enforcement", "relevant": true}}
+{"id": "sec013", "text": "SEC Charges Morgan Stanley Entities with Security-Based Swap Reporting Violations", "publisher": "sec-press", "gold": {"event_type": "enforcement", "relevant": true}}
+{"id": "edgar001", "text": "AAPL files 10-Q quarterly report", "publisher": "SEC EDGAR", "gold": {"event_type": "corporate_filing", "relevant": true}}
+{"id": "edgar002", "text": "XYZ files 8-K current report", "publisher": "SEC EDGAR", "gold": {"event_type": "corporate_filing", "relevant": true}}
+{"id": "edgar003", "text": "ABC files Form 4 insider transaction", "publisher": "SEC EDGAR", "gold": {"event_type": "corporate_filing", "relevant": true}}
+{"id": "new001", "text": "Apple reports record Q4 revenue and raises dividend", "publisher": "wire", "gold": {"event_type": "corporate_filing", "relevant": true}}
+{"id": "new002", "text": "Fed holds rates steady, signals two cuts in 2026", "publisher": "wire", "gold": {"event_type": "macro", "relevant": true}}
+{"id": "new003", "text": "Local man wins chess tournament in weekend event", "publisher": "local-news", "gold": {"event_type": "other", "relevant": false}}
+{"id": "new004", "text": "Tesla announces recall of 500,000 vehicles over battery defect", "publisher": "wire", "gold": {"event_type": "corporate_filing", "relevant": true}}
+{"id": "new005", "text": "Company X acquires startup Y for $2 billion", "publisher": "wire", "gold": {"event_type": "corporate_filing", "relevant": true}}
+{"id": "new006", "text": "CFO resigns effective immediately citing personal reasons", "publisher": "wire", "gold": {"event_type": "corporate_filing", "relevant": true}}
+{"id": "new007", "text": "NSE halts trading in scrip after circuit breaker triggered", "publisher": "nse", "gold": {"event_type": "regulatory", "relevant": true}}
+{"id": "new008", "text": "Weather forecast: heavy rain expected in coastal districts", "publisher": "met", "gold": {"event_type": "other", "relevant": false}}
+{"id": "new009", "text": "Company announces $5B share buyback program", "publisher": "wire", "gold": {"event_type": "corporate_filing", "relevant": true}}
+{"id": "new010", "text": "RBI cuts repo rate by 25 basis points", "publisher": "rbi", "gold": {"event_type": "macro", "relevant": true}}
+{"id": "new011", "text": "Celebrity spotted at airport, fans gather", "publisher": "tabloid", "gold": {"event_type": "other", "relevant": false}}
+{"id": "new012", "text": "SEBI bars two entities from securities market for insider trading", "publisher": "sebi", "gold": {"event_type": "enforcement", "relevant": true}}
+{"id": "new013", "text": "Guidance raised: FY26 EPS forecast up 15% on strong demand", "publisher": "wire", "gold": {"event_type": "corporate_filing", "relevant": true}}
+{"id": "new014", "text": "New factory breaks ground in Gujarat, 10,000 jobs", "publisher": "local-news", "gold": {"event_type": "corporate_filing", "relevant": true}}
+{"id": "new015", "text": "Auditor resigns, cites disagreements over revenue recognition", "publisher": "wire", "gold": {"event_type": "corporate_filing", "relevant": true}}
+{"id": "new016", "text": "Dividend declared: Rs 45 per share, record date Friday", "publisher": "nse", "gold": {"event_type": "corporate_filing", "relevant": true}}

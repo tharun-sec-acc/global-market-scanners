@@ -1,0 +1,19 @@
+[Unit]
+Description=APEX single worker (%i) — run manually for isolation/debugging
+After=network-online.target
+
+[Service]
+Type=simple
+User=%I
+WorkingDirectory=/opt/global-market-scanners
+EnvironmentFile=/opt/global-market-scanners/.env
+ExecStart=/opt/global-market-scanners/.venv/bin/python -m apex worker %i
+Restart=on-failure
+RestartSec=60
+MemoryMax=2G
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=apex-worker-%i
+
+[Install]
+WantedBy=multi-user.target

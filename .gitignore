@@ -4,6 +4,7 @@
 *full_scan/
 european_scan/
 __pycache__/
+.venv/
 .symbols_cache.json
 *.pyc
 .DS_Store
@@ -63,3 +64,9 @@ page-*.jpg
 mp-*.jpg
 node_modules/
 graphify-out/cache/stat-index.json
+
+# APEX runtime state + secrets
+.env
+data/
+backups/
+*.log

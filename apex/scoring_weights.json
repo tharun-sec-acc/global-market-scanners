@@ -1,0 +1,12 @@
+{
+  "quality": 0.15,
+  "growth": 0.12,
+  "valuation": 0.10,
+  "technical_setup": 0.18,
+  "momentum": 0.12,
+  "event_quality": 0.08,
+  "market_confirmation": 0.05,
+  "liquidity": 0.08,
+  "governance": 0.07,
+  "risk": 0.05
+}
