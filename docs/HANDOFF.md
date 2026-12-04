@@ -1,7 +1,7 @@
 ﻿# HANDOFF â€” global-market-scanners / APEX
 
 **Audience**: the next LLM (or human) continuing this repo.
-**Last verified**: 318 tests passing, Python 3.14 venv, Windows/PowerShell.
+**Last verified**: 324 tests passing, 2 skipped, Python 3.14 venv, Windows/PowerShell.
 **Read this first**, then `docs/RUNBOOK.md` (commands), `docs/METHODOLOGY.md`
 (quant rationale), `docs/KNOWN_LIMITATIONS.md` (numbered caveats 1â€“42).
 
@@ -22,8 +22,8 @@
   (isolated sqlite + tmp data dir via env vars set inside the test files).
 - CLI: `.\.venv\Scripts\python.exe -m apex <cmd>` â€” full list in RUNBOOK Â§2.
 - Price store: `data/prices/<CC>/<SYM>.parquet` â€” US ~10y daily bars
-  (379 syms, backfilled); IN backfill in progress (~1.7k files and
-  counting, 5y target). IN depth is still the binding constraint.
+  (379 syms, backfilled); IN backfill stalled ~2,729 files
+  (5y target) — resume: `apex prices-backfill -m IN --from-universe`.
 - DB: `data/apex.db` (SQLite). `fundamental_snapshots` accrues via the
   `fundamental_analysis` worker (~241 rows after one manual run).
 
@@ -31,12 +31,12 @@
 
 | Check | Result |
 |---|---|
-| `pytest tests/apex -q` | **318 passed, 2 skipped** |
+| `pytest tests/apex -q` | **324 passed, 2 skipped** |
 | `apex zoo-status` | ~46 models registered, ~28 runnable, rest dep/stub-gated |
 | `apex decide -m US --horizon 20d` | live UP/DOWN/NEUTRAL/ABSTAIN snapshots persisted |
 | `apex source-status [--probe]` | 119-source audited catalogue |
 
-If tests drop below 318 or `zoo-status` runnable count drops, something
+If tests drop below 324 or `zoo-status` runnable count drops, something
 regressed â€” investigate before adding features.
 
 ## 2. What is DONE (verified working, don't rebuild)
@@ -70,6 +70,16 @@ regressed â€” investigate before adding features.
   weighting comparison → `portfolio_simulations` append-only table
   (weights, exposure, concentration, liquidity, turnover vs prev,
   benchmark-relative stats). Research-only, no live trading.
+- `research/alpha_health.py` + `apex alpha-health` — §12 analytics:
+  Jaccard feature redundancy, identical-combo collisions, first-vs-
+  latest metric decay (needs ≥2 recorded experiments), lifecycle census.
+- `research/briefing.py` + `apex briefing` + `MorningBriefingWorker` /
+  `USMorningBriefingWorker` — **the daily product**: decide() rows (or
+  `--from-db` latest snapshot) → 10 configurable qualification gates
+  → ONE pick or honest `NO_RECOMMENDATION` with per-gate funnel +
+  near-miss analysis → persisted via `snapshot_recommendation`.
+  Missing confidence/vol/downside fields fail closed. Scheduled
+  09:20 IST / 09:35 ET on market_open.
 
 ### ML stack (`apex/ml/`) â€” the model-zoo backbone
 - `features.py` â€” 54 causal features, 5 blocks (price/vol/volume/tech/
@@ -134,8 +144,8 @@ regressed â€” investigate before adding features.
 ### CLI surface (all tested/live-verified where noted)
 `report screens valuation risk forensics magic pit-panel search size
 stats-run quantile zoo-status zoo-train zoo-compare zoo-registry
-wf-eval ensemble-eval recommend decide decide-resolve drift alpha-search
-zoo-importance source-status alt-fetch backtest
+wf-eval ensemble-eval recommend decide decide-resolve briefing drift alpha-search
+zoo-importance portfolio-build alpha-health source-status alt-fetch backtest
 validate portfolio stress pairs options-via-API predict eval regime
 factor-xsec factors anomaly? event-study universe worker workers run
 status api init-db ml-models eval-models llm-bench`
@@ -144,6 +154,12 @@ status api init-db ml-models eval-models llm-bench`
 
 | Item | Blocker | Notes |
 |---|---|---|
+| **Audit docs** | **DONE** — `docs/implementation/{FINAL_GAP_AUDIT,REMAINING_WORK,IMPLEMENTATION_STATUS}.md` + `docs/architecture/FINAL_TARGET_ARCHITECTURE.md` | Ordered P0→P4 backlog in REMAINING_WORK |
+| Survivorship-free universe / delisted securities | **data source absent** | Biggest P0 gap — all backtests currently biased; yfinance doesn't serve delisted history |
+| India XBRL / governance data | **data source absent** | MCA/BSE filings; data.gov.in needs OGD key; no pledge/insider/RPT feeds |
+| Policy-level backtest (§11) | implementable | Evaluate briefing *policy* vs momentum/factor/random baselines + no-abstention variant; rec-days vs no-rec-days |
+| Briefing dashboard page + notifications | implementable | Snapshot persists; no UI/notification publish yet |
+| TESTSYM1 pollution in `data/apex.db` | cleanup | Test fixture rows leaked pre-isolation; gates exclude them but rows should be deleted |
 | Deep learning family | **PARTIAL** â€” torch 2.15.0+cpu + catboost installed; `apex/ml/deep.py` MLP/ResMLP/LSTM runnable through the same harness; TCN/transformer/patchtst/nbeats/deepar still stubs (need seq-native archs) | LSTM needs `--sequence` flattened data |
 | Time-series foundation models | **PARTIAL** â€” chronos-forecasting + timesfm installed; `apex/ml/foundation.py` adapters + `foundation-eval` CLI verified live on Chronos; TimesFM adapter written, unverified | Univariate only; forecast â‰  ranking signal; weights auto-download from HF |
 | Graph models (GCN/GraphSAGE), RL (PPO/A2C) | torch now present; still need torch_geometric/stable_baselines3 + **relationship data** / env specs | Graph needs supplier/customer/ownership data; RL is allocation research only, never live trading |
@@ -227,7 +243,7 @@ status api init-db ml-models eval-models llm-bench`
 ```powershell
 cd C:\Users\SI1107\fin\global-market-scanners
 $env:PYTHONUTF8='1'
-.\.venv\Scripts\python.exe -m pytest tests/apex -q      # expect 278
+.\.venv\Scripts\python.exe -m pytest tests/apex -q      # expect 324
 .\.venv\Scripts\python.exe -m apex zoo-status           # ~27 runnable
 .\.venv\Scripts\python.exe -m apex recommend -m US --top 3 --limit 30
 .\.venv\Scripts\python.exe -m apex wf-eval hgb_clf -m US --task C_outperform --splits 3

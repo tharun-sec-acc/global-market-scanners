@@ -1351,6 +1351,41 @@ def decide_cmd(market: str, horizon: str, models: str, limit: int,
     click.echo(json.dumps(out, indent=2, default=str))
 
 
+@cli.command("briefing")
+@click.option("-m", "--market", default="IN",
+              type=click.Choice(["IN", "US", "India", "india"]))
+@click.option("--horizon", default="20d")
+@click.option("--limit", type=int, default=40)
+@click.option("--from-db", is_flag=True,
+              help="Use latest persisted direction_predictions "
+                   "(no retraining)")
+@click.option("--min-p-up", type=float, default=None)
+@click.option("--min-dollar-vol", type=float, default=None)
+@click.option("--no-persist", is_flag=True)
+def briefing_cmd(market: str, horizon: str, limit: int, from_db: bool,
+                 min_p_up: float, min_dollar_vol: float,
+                 no_persist: bool) -> None:
+    """§9/§10 — daily morning briefing: one pick or NO_RECOMMENDATION.
+
+    Runs decide() (or reads the latest snapshot with --from-db), applies
+    every qualification gate, and reports the gate funnel + near-misses.
+    A NO_RECOMMENDATION verdict is a valid, persisted outcome.
+    """
+    import json
+
+    from apex.research import briefing as br
+
+    cfg = br.BriefingConfig(horizon=horizon)
+    if min_p_up is not None:
+        cfg.min_p_up = min_p_up
+    if min_dollar_vol is not None:
+        cfg.min_dollar_vol = min_dollar_vol
+    out = br.run_morning(market, horizon=horizon, limit=limit,
+                         from_db=from_db, persist=not no_persist,
+                         cfg=cfg)
+    click.echo(json.dumps(out, indent=2, default=str))
+
+
 @cli.command("drift")
 @click.option("-m", "--market", default="US")
 @click.option("--horizon", default="20d")

@@ -432,6 +432,7 @@ def _decide_one(
                 "neutral_band": cfg.neutral_band,
                 "up_p": cfg.up_p, "down_p": cfg.down_p,
             },
+            "data_freshness": fresh,
             "provenance": "ml.meta OOF + ml.quantile bands + costs",
         },
     }

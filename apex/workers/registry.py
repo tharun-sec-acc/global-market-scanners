@@ -17,6 +17,7 @@ from apex.workers.analysis import (
     VolumeLiquidityWorker,
 )
 from apex.workers.base import Worker
+from apex.workers.briefing import MorningBriefingWorker, USMorningBriefingWorker
 from apex.workers.browser import BrowserWorker
 from apex.workers.documents import DocumentWorker
 from apex.workers.entities import EntityResolutionWorker
@@ -64,6 +65,9 @@ WORKERS: dict[str, type[Worker]] = {
     # 18-19. Predictions & evaluation
     "prediction_engine": PredictionWorker,
     "backtest_evaluation": BacktestEvalWorker,
+    # 18b. Daily product — morning briefing per market
+    "morning_briefing_in": MorningBriefingWorker,
+    "morning_briefing_us": USMorningBriefingWorker,
     # 20-21. Alerts & health
     "alert_engine": AlertWorker,
     "health_data_quality": HealthWorker,
