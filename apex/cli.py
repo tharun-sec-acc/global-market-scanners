@@ -1744,6 +1744,18 @@ def alphas_cmd(advance: str, to: str, notes: str, limit: int) -> None:
             for r in rows], indent=2, default=str))
 
 
+@cli.command("alpha-health")
+@click.option("-m", "--market", default="")
+def alpha_health_cmd(market: str) -> None:
+    """§12 alpha health — redundancy, decay, lifecycle analytics."""
+    import json
+
+    from apex.research import alpha_health as ah
+
+    click.echo(json.dumps(
+        ah.alpha_health(market or None), indent=2, default=str))
+
+
 @cli.command("foundation-eval")
 @click.argument("symbol")
 @click.option("-m", "--market", default="US")
