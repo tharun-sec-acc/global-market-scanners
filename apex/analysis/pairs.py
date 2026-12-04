@@ -10,9 +10,10 @@ Implements the *research* side of stat-arb — honest about limits:
   stationary enough to trade? We report, not assert.
 - ``pairs_signal``: a SignalFn-compatible rule for backtest.py —
   goes long the underperformer / short the outperformer when |z|>entry,
-  exits at |z|<exit. NOTE: backtest.py evaluates single-asset longs;
-  the pairs signal here is for research documentation — a true pairs
-  backtest needs a two-leg engine (documented gap).
+  exits at |z|<exit.
+- ``pairs_backtest``: two-leg engine — rolling PIT hedge refit, z-score
+  entries/exits, per-leg-side costs, stop/max-hold exits. Still not a
+  borrow/locate model; see its caveat.
 
 Caveat carried everywhere: historical correlation/cointegration does NOT
 persist; these are diagnostics, not edges.
@@ -149,3 +150,156 @@ def pair_signal_entry(z: float, entry: float = 2.0,
     if abs(z) <= exit_z:
         return 0
     return 0  # hold handled by caller state
+
+
+# ---------------------------------------------------------------------------
+# Two-leg pairs backtest
+# ---------------------------------------------------------------------------
+
+def _hedge_at(y_log: np.ndarray, x_log: np.ndarray,
+              end: int, fit_window: int) -> tuple[float, float] | None:
+    """OLS hedge (a, b) on log-prices over the trailing fit_window ending
+    at ``end`` (inclusive). Returns None if insufficient data."""
+    start = max(0, end - fit_window + 1)
+    ly, lx = y_log[start:end + 1], x_log[start:end + 1]
+    if len(ly) < 30 or np.var(lx) == 0:
+        return None
+    b = float(np.cov(lx, ly, ddof=1)[0, 1] / np.var(lx, ddof=1))
+    a = float(ly.mean() - b * lx.mean())
+    return a, b
+
+
+def pairs_backtest(
+    y: pd.Series,
+    x: pd.Series,
+    *,
+    fit_window: int = 252,
+    refit_every: int = 21,
+    z_window: int = 60,
+    entry_z: float = 2.0,
+    exit_z: float = 0.5,
+    stop_z: float | None = None,
+    max_hold: int = 126,
+    cost_bps_per_leg_side: float = 5.0,
+    initial_capital: float = 100_000.0,
+) -> dict[str, Any]:
+    """Two-leg mean-reversion backtest on the hedge spread.
+
+    Position +1 = long spread (long y, short x·b), −1 = short spread.
+    Spread log-return per bar ≈ dlog y − b·dlog x; P&L applies that to the
+    notional. Entries trigger at close on |z|>=entry_z and earn returns
+    from the NEXT bar (no lookahead); exits at |z|<=exit_z, stop_z
+    (adverse extension beyond entry), or max_hold bars.
+
+    Hedge ratio is refit every ``refit_every`` bars on the trailing
+    ``fit_window`` — point-in-time, never full-sample.
+
+    Costs: ``cost_bps_per_leg_side`` charged per leg per side; a round
+    trip touches 2 legs × 2 sides = 4 charges on notional.
+    """
+    df = pd.concat([y.rename("y"), x.rename("x")], axis=1).dropna()
+    df = df[(df["y"] > 0) & (df["x"] > 0)]
+    n = len(df)
+    if n < fit_window + z_window + 10:
+        return {"error": f"need >={fit_window + z_window + 10} bars, "
+                         f"have {n}"}
+    dates = df.index
+    y_log = np.log(df["y"].values)
+    x_log = np.log(df["x"].values)
+    dly = np.diff(y_log, prepend=y_log[0])
+    dlx = np.diff(x_log, prepend=x_log[0])
+
+    # hedge + spread + z per bar (hedge only refit every refit_every bars)
+    a = b = None
+    spread = np.full(n, np.nan)
+    z = np.full(n, np.nan)
+    last_fit_end = -10**9
+    z_hist: list[float] = []
+    for t in range(n):
+        if t - last_fit_end >= refit_every or a is None:
+            hb = _hedge_at(y_log, x_log, t, fit_window)
+            if hb is not None:
+                a, b = hb
+                last_fit_end = t
+        if a is None or b is None:
+            continue
+        spread[t] = y_log[t] - a - b * x_log[t]
+        z_hist.append(spread[t])
+        if len(z_hist) >= z_window:
+            arr = np.asarray(z_hist[-z_window:])
+            sd = arr.std(ddof=1)
+            if sd > 0:
+                z[t] = (spread[t] - arr.mean()) / sd
+
+    cost_rt = 4.0 * cost_bps_per_leg_side / 1e4  # round-trip fraction
+    pos = 0
+    entry_i = entry_z_at = None
+    trades: list[dict[str, Any]] = []
+    port_rets = np.zeros(n)
+    for t in range(1, n):
+        # mark-to-market pnl of open position over bar t
+        if pos != 0 and b is not None and np.isfinite(spread[t]):
+            # spread log-return ≈ dlogy - b·dlogx; scale to simple approx
+            sret = dly[t] - b * dlx[t]
+            port_rets[t] = pos * sret
+        # exits evaluated at close of t (affect t+1 onward)
+        zt = z[t]
+        if pos != 0 and zt is not None and np.isfinite(zt):
+            # pos==1 entered at z<=-entry (long spread): adverse = z falls
+            # further negative. pos==-1 entered at z>=+entry: adverse = z
+            # rises further positive.
+            adverse_stop = (stop_z is not None and
+                            ((pos == 1 and zt <= -entry_z_at - stop_z) or
+                             (pos == -1 and zt >= entry_z_at + stop_z)))
+            timed_out = (t - entry_i) >= max_hold
+            if (abs(zt) <= exit_z or adverse_stop or timed_out):
+                trades.append({
+                    "entry_date": str(dates[entry_i].date()),
+                    "exit_date": str(dates[t].date()),
+                    "side": "long_spread" if pos == 1 else "short_spread",
+                    "entry_z": round(entry_z_at, 2),
+                    "exit_z": round(float(zt), 2),
+                    "bars_held": int(t - entry_i),
+                    "gross_ret": round(float(np.sum(
+                        port_rets[entry_i + 1:t + 1])), 6),
+                    "exit_reason": ("mean_reversion" if abs(zt) <= exit_z
+                                    else "stop" if adverse_stop
+                                    else "max_hold"),
+                })
+                port_rets[t] -= cost_rt  # exit leg costs
+                pos = 0
+        # entries at close of t
+        if pos == 0 and zt is not None and np.isfinite(zt) \
+                and abs(zt) >= entry_z and t + 1 < n:
+            pos = -1 if zt > 0 else 1
+            entry_i = t
+            entry_z_at = abs(float(zt))
+            port_rets[t] -= cost_rt  # entry leg costs
+
+    equity = (1 + port_rets).cumprod()
+    tr = [t2 for t2 in trades]
+    wins = [t2 for t2 in tr if t2["gross_ret"] > 0]
+    rets = port_rets[port_rets != 0]
+    sharpe = (float(rets.mean() / rets.std() * np.sqrt(252))
+              if len(rets) > 2 and rets.std() > 0 else None)
+    peak = np.maximum.accumulate(equity)
+    max_dd = float(((equity - peak) / peak).min()) if len(equity) else 0.0
+    return {
+        "n_bars": int(n), "n_trades": len(trades),
+        "win_rate": round(len(wins) / len(trades), 3) if trades else None,
+        "avg_bars_held": round(float(np.mean(
+            [t2["bars_held"] for t2 in trades])), 1) if trades else None,
+        "total_return": round(float(equity[-1] - 1), 4),
+        "sharpe_ann": round(sharpe, 3) if sharpe is not None else None,
+        "max_drawdown": round(max_dd, 4),
+        "exposure_frac": round(float((port_rets != 0).mean()), 3),
+        "cost_bps_per_leg_side": cost_bps_per_leg_side,
+        "params": {"fit_window": fit_window, "refit_every": refit_every,
+                   "z_window": z_window, "entry_z": entry_z,
+                   "exit_z": exit_z, "stop_z": stop_z,
+                   "max_hold": max_hold},
+        "trades": trades[-50:],
+        "caveat": ("in-sample hedge diagnostics; spread stationarity is "
+                   "assumed not proven; short leg borrow/locate costs and "
+                   "corporate actions are NOT modelled"),
+    }

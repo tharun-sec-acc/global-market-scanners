@@ -179,35 +179,127 @@ Ordered roughly by impact.
 
 ## Quantitative layer (this cycle)
 
-20. **sklearn/scipy declared but not installed.** `apex.ml.evaluate` is
-    dependency-free; tree/GBM models cannot run until deps are installed.
+20. **Model zoo backbone exists; heavy families are stubs.**
+    `apex.ml.zoo` registers 38 models across 6 families — 19 runnable
+    today (numpy + sklearn classical/tree + xgboost + lightgbm;
+    statsmodels/arch installed for upcoming ARIMA/GARCH runners).
+    Deep learning (torch), foundation models (Chronos/TimesFM),
+    graph nets, and RL are *registered with dep gates and honest
+    notes* — none are implemented; each needs its training loop,
+    licence check, and the same time-split validation before it can
+    claim anything. First real compare (US, task C_outperform, 20d,
+    4.7k rows): HGB AUC 0.558 — weak but honest; 1y daily bars are
+    the binding data constraint, not the model choice.
 
-21. **Factor research PIT gap.** `build_factor_series` consumes whatever
-    metrics the caller passes — there is no PIT fundamentals panel yet,
-    so multi-date factor ICs are only as honest as snapshot vintage.
+21. **PIT fundamentals panel exists but is accrual-limited.**
+    `apex.analysis.pit_panel` reconstructs "what was knowable at date D"
+    from `FundamentalSnapshot` history (availability = `filed_at` else
+    `retrieved_at`). However snapshots store *current* metrics with
+    `period_end = retrieval date` — they are PIT w.r.t. retrieval, not
+    fiscal period; true fiscal-period PIT needs statement-level filed_at
+    population. The table was empty at build time, so multi-date factor
+    ICs accrue only as the fundamentals worker runs.
 
-22. **Event-study dependence.** CARs across events of the same type are
+22. **Sizing is comparison-only.** `apex.analysis.sizing` ports the
+    screener rules (equal_slot, reinvested_equal_slot, fixed_fraction,
+    fixed_risk, atr_risk, inverse_vol) and is consumable via
+    `apex size` / `GET /api/sizing` — but APEX's backtester still
+    evaluates signals, not positions; nothing turns budgets into fills.
+
+23. **Magic Formula screen uses current fundamentals.** `apex magic`
+    ranks a bounded caller-supplied universe on latest annual EBIT/EV —
+    no delisted names, no PIT vintages, ~3 yfinance calls per symbol.
+    Non-positive EV/invested-capital denominators are nulled (a negative
+    EV once produced a bogus +581% earnings yield — fixed and covered by
+    `input_coverage` reporting).
+
+24. **Event-study dependence.** CARs across events of the same type are
     cross-correlated; significance testing would need clustering/PCR —
     currently only mean/std/SE reported.
 
-23. **Min-variance is approximate.** Long-only GMV via clip+renormalise,
+25. **Min-variance is approximate.** Long-only GMV via clip+renormalise,
     not the true constrained QP (no scipy). Shrinkage helps but
     estimation error dominates at ~1y windows.
 
-24. **yfinance D/E inconsistency.** `debtToEquity` arrives as ratio or
+26. **yfinance D/E inconsistency.** `debtToEquity` arrives as ratio or
     percent depending on ticker; screens normalise >10 → /100 heuristic.
 
-25. **Deflated Sharpe is approximate.** Assumes ~iid returns; fat tails
+27. **Deflated Sharpe is approximate.** Assumes ~iid returns; fat tails
     and autocorrelation degrade it. DSR is a necessary screen, not a
     proof of edge.
 
-26. **Pairs diagnostics are not a backtest.** Hedge ratio, z-score and
-    half-life are in-sample diagnostics; there is no two-leg execution
-    engine, borrow model, or cointegration-persistence test.
+28. **Pairs backtest exists but is crude.** `pairs_backtest` does
+    PIT hedge refits, z-score entries/exits, per-leg costs, stop/max-hold
+    — but models spread P&L in log-return space, ignores borrow/locate
+    fees on the short leg, dividends, and corporate actions. Live check
+    (MSFT/GOOGL 3y): 66% win rate yet −25% total return — costs and
+    non-stationary drift dominate, exactly as the caveat warns.
 
-27. **Monte Carlo bootstrap resamples history.** Regime breaks and tail
+29. **Monte Carlo bootstrap resamples history.** Regime breaks and tail
     events outside the sample are invisible by construction.
 
-28. **New portfolio schemes are unvalidated.** Risk parity / vol
+30. **New portfolio schemes are unvalidated.** Risk parity / vol
     targeting / max-div use sample covariance — estimation error is the
     binding constraint; compare vs equal_weight before trusting.
+
+31. **Options are US-only via yfinance.** India F&O requires the
+    screener NSE bhavcopy layer — not yet wired into the apex API.
+
+32. **Keyword search is lexical, not semantic.** `apex.research.search`
+    does IDF-weighted token matching over resources/documents/news — no
+    embeddings, no vector store. Good for exact-concept lookup
+    ("magic formula", "deflated sharpe"), weak on paraphrase.
+
+33. **Cost schedules are approximations.** 2024-25 retail fee
+    schedules; broker-specific pricing, intraday vs delivery, and
+    historical fee regimes differ — the breakdown is exposed so users
+    can adjust.
+
+34. **Lifecycle reaper is pillar-scoped.** Only apex:pillar and
+    apex:opportunity_score signals get INVALIDATED on condition loss;
+    screener-bridge signals keep their emitted state (no condition
+    feed wired for them yet).
+
+35. **Full-universe screener screens are slow.** Default `screen`
+    without --universe exceeded 280s on i5-class hardware; universe-
+    scoped runs (sp500 ~8s warm) are the practical path.
+
+36. **Walk-forward validation exists but is young.** `apex.ml.walkforward`
+    runs walk_forward / rolling / purged_cv splitters with embargo and
+    label-span protection; pooled OOS metrics are reported per fold.
+    Results are honest but the stored price history (~1y daily bars) is
+    still the binding constraint on statistical power — more history
+    will improve every downstream number.
+
+37. **Ensembles are unweighted.** `apex.ml.ensemble` supports uniform,
+    inverse-error weighted, and rank voting, but weights are fixed or
+    inverse-error — no learned stacking meta-learner yet.
+
+38. **Recommendations are research output.** `apex recommend` ranks via
+    ensemble score + enrichment (fundamentals, catalysts, ATR
+    invalidation); the thesis text is assembled from real fields only.
+    It does not size positions, and "strongest historical validation"
+    badges come from the last registry eval — rerun wf-eval before
+    trusting them.
+
+39. **Alpha search is bounded, not exhaustive.** `alpha-search` screens
+    zoo x task x feature-block candidates (max_evals cap), confirms via
+    walk-forward, and applies binomial + multiple-testing correction —
+    but the candidate space is deliberately small and selection-bias
+    correction is approximate.
+
+40. **Statistical runners are univariate.** `apex.ml.statistical` fits
+    ARIMA/SARIMA/GARCH/EGARCH/Kalman/HMM per series — they answer "what
+    does this series' own dynamics imply", not cross-sectional
+    questions, and are baselines panel models must beat. HMM needs
+    hmmlearn which has no cp314 wheel (build fails); it is dep-gated
+    and reports an honest error until that resolves.
+
+41. **Quantile bands are approximate.** `apex.ml.quantile` fits one
+    HistGB per quantile (pinball loss) — bands can cross slightly since
+    fits are independent; median/IQR are the reliable outputs.
+
+42. **Permutation importance is tail-only.** `apex.ml.importance`
+    shuffles features on the last 30% of the panel; with ~1y of daily
+    bars the test fold is small, so importances near zero are
+    inconclusive rather than proof of uselessness.

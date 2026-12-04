@@ -1,0 +1,184 @@
+"""Dataset assembly — join feature store rows to task labels.
+
+``build_dataset`` is the single entry point the zoo uses:
+
+1. Load OHLCV for a universe from the price store (or caller frames).
+2. ``features.build_panel`` → one row per (date, symbol) with features.
+3. Build the task label via ``tasks`` builders on the close panel.
+4. Merge on (date, symbol); return X/y/groups ready for
+   ``evaluate.evaluate_classifier`` / regressors.
+
+Leakage contract: features at bar t use data ≤ t; labels measure
+returns *after* t. The time-split in the harness then trains on earlier
+rows and tests on later ones — combined, this is a causal pipeline.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from apex.analysis import prices as price_store
+from apex.ml import features as feat_mod
+from apex.ml import tasks as task_mod
+
+
+def load_universe_frames(
+    market: str,
+    symbols: list[str] | None = None,
+    *,
+    limit: int = 60,
+    min_bars: int = 300,
+) -> dict[str, pd.DataFrame]:
+    """Load stored OHLCV frames for a market universe.
+
+    Default universe = parquet stems in ``data/prices/<MKT>/`` — the
+    symbols the workers actually track. ``min_bars`` drops thin histories.
+    """
+    country = "IN" if market.lower() in {"india", "in"} else "US"
+    if symbols is None:
+        root = price_store.SETTINGS.price_dir / country
+        symbols = sorted(p.stem for p in root.glob("*.parquet"))[:limit] \
+            if root.exists() else []
+    frames = {}
+    for sym in symbols:
+        df = price_store.load(country, sym)
+        if len(df) >= min_bars:
+            frames[sym] = df
+    return frames
+
+
+def close_panel(frames: dict[str, pd.DataFrame]) -> pd.DataFrame:
+    """Wide close-price panel (dates × symbols) from OHLCV frames."""
+    cols = {}
+    for sym, df in frames.items():
+        d = df.copy()
+        d["date"] = pd.to_datetime(d["date"]).dt.tz_localize(None) \
+            .dt.normalize()
+        cols[sym] = d.set_index("date")["close"]
+    return pd.DataFrame(cols).sort_index()
+
+
+def benchmark_series(market: str,
+                     index: pd.DatetimeIndex) -> pd.Series | None:
+    """Benchmark close aligned to ``index`` — ^NSEI for IN, SPY for US."""
+    country = "IN" if market.lower() in {"india", "in"} else "US"
+    bench = "^NSEI" if country == "IN" else "SPY"
+    df = price_store.load(country, bench)
+    if df.empty:
+        df = price_store.fetch_yf(bench, period="5y")
+    if df.empty:
+        return None
+    d = df.copy()
+    d["date"] = pd.to_datetime(d["date"]).dt.tz_localize(None).dt.normalize()
+    s = d.set_index("date")["close"]
+    return s.reindex(index, method="ffill")
+
+
+def build_dataset(
+    market: str,
+    task: str = "C_outperform",
+    *,
+    horizon: str = "20d",
+    symbols: list[str] | None = None,
+    limit: int = 60,
+    min_bars: int = 200,
+    feature_subset: list[str] | None = None,
+    fund_by_symbol: dict[str, dict[str, Any]] | None = None,
+    event_dates: dict[str, list[str]] | None = None,
+) -> dict[str, Any]:
+    """Assemble ``{X, y, feature_names, meta}`` for one prediction task.
+
+    ``task`` keys come from ``tasks.TASKS`` (A_rank, B_return,
+    C_outperform, D_downside, E_trend, F_event). For D_downside returns
+    two label series under ``y``/``y_shortfall``.
+    """
+    frames = load_universe_frames(market, symbols, limit=limit,
+                                  min_bars=min_bars)
+    if len(frames) < 5:
+        return {"error": f"need >=5 symbols with >={min_bars} bars, "
+                         f"have {len(frames)}"}
+    panel_close = close_panel(frames)
+    bench = benchmark_series(market, panel_close.index)
+
+    # features
+    feat_panel = feat_mod.build_panel(
+        frames, fund_by_symbol=fund_by_symbol)
+    feat_panel["date"] = pd.to_datetime(feat_panel["date"])
+
+    # labels
+    tkey = task if task in task_mod.TASKS else task.upper()
+    labels: dict[str, pd.Series] = {}
+    extra: dict[str, Any] = {}
+    if tkey == "A_rank":
+        if bench is None:
+            return {"error": "no benchmark series for task A"}
+        labels["y"] = task_mod.task_a_rank(panel_close, bench, horizon)
+    elif tkey == "B_return":
+        labels["y"] = task_mod.task_b_return(panel_close, horizon)
+    elif tkey == "C_outperform":
+        if bench is None:
+            return {"error": "no benchmark series for task C"}
+        labels["y"] = task_mod.task_c_outperform(panel_close, bench,
+                                                 horizon)
+    elif tkey == "D_downside":
+        dd = task_mod.task_d_downside(panel_close, horizon)
+        labels["y"] = dd["p_neg"]
+        labels["y_shortfall"] = dd["shortfall"]
+    elif tkey == "E_trend":
+        labels["y"] = task_mod.task_e_trend(panel_close)
+    elif tkey == "F_event":
+        if not event_dates:
+            return {"error": "task F needs event_dates={sym: [dates]}"}
+        labels["y"] = task_mod.task_f_event(panel_close, event_dates)
+    else:
+        return {"error": f"unknown task {task!r}; choices: "
+                         f"{sorted(task_mod.TASKS)}"}
+
+    # merge features + labels on (date, symbol)
+    feat_idx = feat_panel.set_index(["date", "symbol"])
+    cols = feature_subset or [c for c in feat_mod.ALL_FEATURES
+                              if c in feat_idx.columns]
+    X = feat_idx[cols]
+    y = labels["y"]
+    common = X.index.intersection(y.index)
+    X, y = X.loc[common], y.loc[common]
+    # drop rows with undefined labels (e.g. forward horizon past data end)
+    # and rows where >50% of features are NaN
+    valid_y = y.notna()
+    X, y = X.loc[valid_y], y.loc[valid_y]
+    keep = X.notna().mean(axis=1) >= 0.5
+    X, y = X.loc[keep], y.loc[keep]
+    # median-impute, then 0 for columns whose median is itself NaN
+    # (e.g. all-NaN fundamentals block) — estimators reject NaN input
+    X = X.fillna(X.median(numeric_only=True)).fillna(0.0)
+
+    out: dict[str, Any] = {
+        "task": tkey, "market": market.upper(),
+        "horizon": horizon if tkey != "E_trend" else "20d",
+        "n_rows": int(len(X)), "n_symbols": int(X.index.get_level_values(
+            "symbol").nunique()),
+        "feature_names": list(X.columns),
+        "date_range": [str(X.index.get_level_values("date").min().date()),
+                       str(X.index.get_level_values("date").max().date())],
+        "X": X.reset_index(), "y": y.reset_index(),
+        "meta": {"universe_size": len(frames),
+                 "benchmark": "^NSEI" if market.upper() == "IN" else "SPY",
+                 "label_kind": task_mod.TASKS.get(
+                     tkey, {}).get("kind", "unknown")},
+    }
+    if "y_shortfall" in labels:
+        ys = labels["y_shortfall"]
+        common2 = X.index.intersection(ys.index)
+        out["y_shortfall"] = ys.loc[common2].reset_index()
+    # per-date cross-section sizes for rank-aware metrics
+    out["cs_sizes"] = X.index.get_level_values("date").value_counts() \
+        .rename("n").reset_index()
+    return out
+
+
+__all__ = [
+    "load_universe_frames", "close_panel", "benchmark_series",
+    "build_dataset",
+]

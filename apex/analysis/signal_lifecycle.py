@@ -55,7 +55,7 @@ def _record(lc: dict[str, Any], to: str, reason: str) -> dict[str, Any]:
 def evaluate(
     lifecycle: dict[str, Any] | None,
     *,
-    conditions_met: bool,
+    conditions_met: bool = False,
     forming: bool = False,
     avoid: bool = False,
     expired: bool = False,

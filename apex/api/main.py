@@ -1255,8 +1255,10 @@ def forensics(symbol: str, market: str = "US") -> dict:
 def pairs_diagnostics(
     symbol_a: str, symbol_b: str, market: str = "US",
     period: str = "2y", window: int = Query(60, ge=20, le=250),
+    backtest: bool = False, entry_z: float = 2.0, exit_z: float = 0.5,
 ) -> dict:
-    """Pairs diagnostics: hedge ratio, spread z, half-life. Research only."""
+    """Pairs diagnostics: hedge ratio, spread z, half-life. With
+    ``backtest=true`` also runs the two-leg z-score engine."""
     import yfinance as yf
 
     from apex.analysis import pairs as pair_mod
@@ -1272,7 +1274,69 @@ def pairs_diagnostics(
     out = pair_mod.pairs_diagnostics(ca, cb, window=window)
     out["symbols"] = [symbol_a.upper(), symbol_b.upper()]
     out["market"] = country
+    if backtest:
+        out["backtest"] = pair_mod.pairs_backtest(
+            ca, cb, entry_z=entry_z, exit_z=exit_z)
     return out
+
+
+@app.get("/api/sizing")
+def sizing_compare(
+    market: str = "US",
+    symbols: str = "",
+    equity: float = Query(100_000.0, gt=0),
+    top: int = Query(10, ge=1, le=100),
+    limit: int = Query(10, le=50),
+) -> dict:
+    """Compare position-sizing rules (equal_slot, fixed_risk, atr_risk,
+    inverse_vol, reinvested_equal_slot, fixed_fraction) over stored OHLCV."""
+    from apex.analysis import prices as price_store
+    from apex.analysis import sizing as sz
+
+    country = "IN" if market.lower() in {"india", "in"} else "US"
+    if symbols:
+        syms = [s.strip().upper() for s in symbols.split(",") if s.strip()]
+    else:
+        root = price_store.SETTINGS.price_dir / country
+        syms = sorted(p.stem for p in root.glob("*.parquet"))[:limit] \
+            if root.exists() else []
+    bars = {}
+    for sym in syms:
+        df = price_store.load(country, sym)
+        if len(df) >= 60:
+            bars[sym] = df
+    if not bars:
+        raise HTTPException(404, "no symbols with >=60 bars of price data")
+    return sz.compare_sizing(bars, equity=equity, top=top)
+
+
+@app.get("/api/pit-panel")
+def pit_panel_endpoint(
+    as_of: str = "", country: str = "", coverage: bool = False,
+) -> dict:
+    """Point-in-time fundamentals panel from snapshot history."""
+    from datetime import date as _date
+
+    from apex.analysis import pit_panel as pp
+    from apex.db import SessionLocal
+
+    with SessionLocal() as s:
+        if coverage:
+            return pp.coverage_report(s, country=country or None)
+        d = _date.fromisoformat(as_of) if as_of else _date.today()
+        panel = pp.panel_asof(s, d, country=country or None)
+        return {"as_of": d.isoformat(), "n_symbols": len(panel),
+                "symbols": sorted(panel),
+                "sample": {k: panel[k] for k in sorted(panel)[:10]},
+                "coverage": pp.coverage_report(s, country=country or None)}
+
+
+@app.get("/api/search")
+def kb_search(q: str, limit: int = Query(8, ge=1, le=50)) -> dict:
+    """Keyword search across methodology resources + documents + news."""
+    from apex.research import search as search_mod
+
+    return search_mod.search(q, limit=limit)
 
 
 @app.get("/api/stress")
@@ -1337,6 +1401,73 @@ def validate_returns(
         "bootstrap_mean": val.bootstrap_ci(rets, stat="mean", n_boot=1000),
         "bootstrap_sharpe": val.bootstrap_ci(rets, stat="sharpe",
                                              n_boot=1000),
+    }
+
+
+@app.get("/api/options/chain")
+def options_chain(
+    symbol: str, market: str = "US",
+    expiry: str | None = None, strikes: int = Query(10, ge=1, le=50),
+) -> dict:
+    """Options chain analytics: PCR, max pain, IV + BSM greeks.
+
+    US tickers via yfinance. India F&O chains are a documented gap —
+    yfinance does not serve NSE/BSE option chains reliably.
+    """
+    import yfinance as yf
+
+    from apex.analysis import options as opt_mod
+
+    if market.lower() in {"india", "in"}:
+        return {"error": "India F&O chains unsupported — yfinance does "
+                         "not serve NSE/BSE option chains; use NSE "
+                         "bhavcopy/option-chain archive instead",
+                "market": "IN"}
+    sym = symbol.strip().upper()
+    t = yf.Ticker(sym)
+    expiries = t.options
+    if not expiries:
+        raise HTTPException(404, f"no options for {sym}")
+    exp = expiry or expiries[0]
+    if exp not in expiries:
+        raise HTTPException(400, f"expiry {exp} not available; "
+                                 f"choices: {list(expiries)[:8]}")
+    chain = t.option_chain(exp)
+    spot = float(t.history(period="5d")["Close"].iloc[-1])
+    out = {
+        "symbol": sym, "expiry": exp, "spot": spot,
+        "summary": opt_mod.chain_summary(chain.calls, chain.puts, spot),
+        "greeks_iv": opt_mod.chain_greeks_and_iv(
+            chain.calls, chain.puts, spot, exp, strikes=strikes),
+        "all_expiries": list(expiries),
+    }
+    return out
+
+
+@app.get("/api/data-quality")
+def data_quality(market: str = "US", limit: int = Query(100, le=500)) -> dict:
+    """Freshness + completeness report over the stored price universe."""
+    import pandas as pd
+
+    from apex.analysis import data_quality as dq_mod
+    from apex.analysis import prices as price_store
+
+    country = "IN" if market.lower() in {"india", "in"} else "US"
+    root = price_store.SETTINGS.price_dir / country
+    frames = {}
+    if root.exists():
+        for p in sorted(root.glob("*.parquet"))[:limit]:
+            df = price_store.load(country, p.stem)
+            if not df.empty:
+                frames[p.stem] = df
+    freshness = dq_mod.freshness_report(frames)
+    # sample-level quality on up to 10 symbols (full scan is expensive)
+    sample_scores = {}
+    for sym in list(frames)[:10]:
+        sample_scores[sym] = dq_mod.assess_price_frame(frames[sym])
+    return {
+        "market": country, "n_symbols": len(frames),
+        "freshness": freshness, "sample_quality": sample_scores,
     }
 
 

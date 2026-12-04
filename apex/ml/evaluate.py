@@ -250,7 +250,13 @@ def list_registry(limit: int = 100) -> list[dict[str, Any]]:
 
 def available_estimators() -> dict[str, Any]:
     """Report which optional ML deps are importable — honest capability map."""
-    out: dict[str, Any] = {"harness": "dependency-free (numpy only)"}
+    try:
+        import sklearn  # noqa: F401
+        harness = ("numpy baselines built-in; sklearn available — "
+                   "use factories in apex.ml.models")
+    except ImportError:
+        harness = "dependency-free (numpy only)"
+    out: dict[str, Any] = {"harness": harness}
     for mod in ("sklearn", "scipy", "statsmodels", "xgboost", "lightgbm",
                 "arch", "shap"):
         try:

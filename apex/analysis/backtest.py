@@ -117,7 +117,8 @@ def evaluate_rule(
     *,
     symbol: str = "",
     horizon: int = 21,
-    cost_bps: float = 20.0,
+    cost_bps: float | None = None,
+    market: str | None = None,
     bench_df: pd.DataFrame | None = None,
     min_history: int = 252,
     cooldown: int = 0,
@@ -128,9 +129,19 @@ def evaluate_rule(
     A trade opens at bar t+1 open when signal_fn(df[:t+1]) == 1, exits at the
     close of bar t+1+horizon (or last available bar). Positions may overlap
     unless ``cooldown`` > 0, which suppresses re-entry for that many bars.
+
+    Costs: pass ``cost_bps`` explicitly, or ``market`` ("IN"/"US") to use
+    the market-specific schedule in ``apex.analysis.costs``; neither →
+    conservative flat 20 bps/side.
     """
     res = EvalResult(rule_name=getattr(signal_fn, "__name__", "rule"),
-                     market="", params={})
+                     market=market or "", params={})
+    if cost_bps is None:
+        if market:
+            from apex.analysis import costs as cost_mod
+            cost_bps = cost_mod.cost_bps_for_backtest(market)
+        else:
+            cost_bps = 20.0
     df = df.reset_index(drop=True)
     if len(df) < min_history + horizon + 2:
         return res
@@ -192,11 +203,16 @@ def evaluate_universe(
     symbols: list[str] | None = None,
     limit: int = 100,
     horizon: int = 21,
-    cost_bps: float = 20.0,
+    cost_bps: float | None = None,
+    market: str | None = None,
     bench_symbol: str | None = None,
     min_history: int = 252,
 ) -> EvalResult:
-    """Evaluate a rule across the stored price universe for one country."""
+    """Evaluate a rule across the stored price universe for one country.
+
+    ``market`` defaults to ``country`` for cost lookup when ``cost_bps``
+    is not given explicitly.
+    """
     import os
     from pathlib import Path
 
@@ -208,6 +224,10 @@ def evaluate_universe(
                           market=country.upper())
     if symbols is None:
         symbols = sorted(p.stem for p in root.glob("*.parquet"))
+    eff_market = market or country.upper()
+    if cost_bps is None:
+        from apex.analysis import costs as cost_mod
+        cost_bps = cost_mod.cost_bps_for_backtest(eff_market)
     bench_df = None
     if bench_symbol:
         bench_df = price_store.load(country, bench_symbol)
@@ -224,8 +244,8 @@ def evaluate_universe(
         if df is None or df.empty:
             continue
         r = evaluate_rule(df, signal_fn, symbol=sym, horizon=horizon,
-                          cost_bps=cost_bps, bench_df=bench_df,
-                          min_history=min_history)
+                          cost_bps=cost_bps, market=eff_market,
+                          bench_df=bench_df, min_history=min_history)
         all_trades.extend(r.trades)
         per_symbol += 1
     res = EvalResult(

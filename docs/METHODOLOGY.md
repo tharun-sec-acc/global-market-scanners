@@ -212,3 +212,34 @@ price store (survivorship caveat applies to all backtests here).
 - CLI: `forensics`, `pairs`, `stress`, `validate` added; API:
   `/api/forensics`, `/api/pairs`, `/api/stress`, `/api/validate`;
   `/api/portfolio/compare` now returns 8 schemes.
+
+## Audit-cycle additions
+
+- `analysis/options.py`: BSM/IV/greeks are theoretical; yfinance IV is
+  model-dependent; American early-exercise ignored; India F&O chains
+  unsupported via yfinance (screener NSE layer is the path).
+- `analysis/data_quality.py`: heuristic 0-100 score; 'good' != PIT-
+  correct; staleness threshold is configurable, not exchange-calendar
+  aware.
+- `analysis/signal_lifecycle.py`: states persist in
+  Signal.evidence["lifecycle"]; transitions are deterministic but the
+  condition predicates are caller-supplied — no strategy yet wires
+  conditions automatically.
+
+## Costs, lifecycle wiring, bridge verification (this cycle)
+
+- `analysis/costs.py`: market-specific transaction-cost schedules.
+  India delivery: ₹20/order brokerage + 0.1% STT (sell) + 0.015%
+  stamp (buy) + ~0.0035% exchange txn + SEBI + 18% GST + ₹15.93 DP —
+  ~10-15 bps/side at ₹1L clips, higher for small orders (flat fees).
+  US: SEC fee 0.278bps sell + FINRA TAF — ~0.3-1 bps/side. 2024-25
+  approximations; verify before relying.
+- `backtest.py`: `evaluate_rule`/`evaluate_universe` accept `market=`
+  to resolve realistic per-side cost_bps; explicit cost_bps unchanged.
+- `workers/signals.py`: every emitted Signal now carries
+  `evidence.lifecycle` advanced by the deterministic FSM; a reaper
+  pass marks signals INVALIDATED when their pillar/state conditions
+  break (10-day lookback, terminal states untouched).
+- Bridge verified live: `run_screen('us','ema',universe='sp500')` →
+  real rows in ~8s warm. Full-universe default screen exceeds 280s on
+  this hardware — always pass `universe` for interactive runs.

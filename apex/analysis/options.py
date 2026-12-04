@@ -129,7 +129,8 @@ def _num_expiry_days(expiry) -> float | None:
 
 
 def chain_greeks_and_iv(
-    chain: pd.DataFrame,
+    calls: pd.DataFrame,
+    puts: pd.DataFrame,
     spot: float,
     expiry,
     *,
@@ -137,37 +138,30 @@ def chain_greeks_and_iv(
     strikes: int = 10,
 ) -> dict[str, Any]:
     """Compute IV + greeks for the ``strikes`` nearest-ATM options on
-    each side of a yfinance chain frame (columns: contractSymbol,
-    lastPrice, bid, ask, change, percentChange, volume, openInterest,
-    impliedVolatility, inTheMoney, contractSize, currency).
+    each side — pass yfinance ``option_chain.expiry`` .calls/.puts
+    frames (columns: contractSymbol, lastPrice, bid, ask, volume,
+    openInterest, impliedVolatility, strike).
 
     yfinance already provides impliedVolatility — we use it as the
     primary IV (market/model-consistent) and only fall back to our own
     bisection when it's missing.
     """
-    if chain is None or chain.empty or spot <= 0:
-        return {"error": "empty chain or invalid spot"}
-    df = chain.copy()
-    # yfinance chain has 'strike' and 'lastPrice'/'impliedVolatility'
+    if spot <= 0:
+        return {"error": "invalid spot"}
     t_years = (_num_expiry_days(expiry) or 0) / 365.0
     if t_years <= 0:
         return {"error": "expiry missing or in the past"}
-    df["strike"] = pd.to_numeric(df.get("strike"), errors="coerce")
-    df = df.dropna(subset=["strike"])
-    if df.empty:
-        return {"error": "no strikes in chain"}
-    df["dist"] = (df["strike"] - spot).abs()
-    # nearest ATM calls and puts
-    calls = df[df.get("contractSymbol", pd.Series(dtype=str))
-               .astype(str).str.endswith("C", na=False)
-               | df.get("type", pd.Series(dtype=str))
-               .astype(str).str.lower().eq("call", na=False)]
-    puts = df[~df.index.isin(calls.index)]
     picks = []
     for side, sub in (("call", calls), ("put", puts)):
-        if sub.empty:
+        if sub is None or sub.empty or "strike" not in sub.columns:
             continue
-        near = sub.nsmallest(strikes, "dist")
+        df = sub.copy()
+        df["strike"] = pd.to_numeric(df["strike"], errors="coerce")
+        df = df.dropna(subset=["strike"])
+        if df.empty:
+            continue
+        df["dist"] = (df["strike"] - spot).abs()
+        near = df.nsmallest(strikes, "dist")
         for _, row in near.iterrows():
             K = float(row["strike"])
             price = row.get("lastPrice")

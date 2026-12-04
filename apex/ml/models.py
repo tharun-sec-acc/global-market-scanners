@@ -157,3 +157,86 @@ def make_baseline(task: str, **kw: Any):
     if task == "ridge":
         return NumpyRidge(**kw)
     raise ValueError(f"unknown baseline task: {task}")
+
+
+# --- sklearn-backed estimators (optional — degrade gracefully) -------------
+#
+# These wrap scikit-learn so the SAME evaluate_classifier() harness can run
+# real estimators when sklearn is installed. Every factory is lazy: the
+# import happens inside the call so the module imports fine without sklearn.
+
+
+def sklearn_logistic(**kw) -> Any:
+    """sklearn LogisticRegression — L2, saga/lbfgs auto."""
+    from sklearn.linear_model import LogisticRegression
+    kw.setdefault("max_iter", 1000)
+    return LogisticRegression(**kw)
+
+
+def sklearn_rf_classifier(**kw) -> Any:
+    """RandomForest classifier — handles nonlinearities numpy GD can't."""
+    from sklearn.ensemble import RandomForestClassifier
+    kw.setdefault("n_estimators", 200)
+    kw.setdefault("min_samples_leaf", 5)   # financial data is noisy/thin
+    kw.setdefault("n_jobs", -1)
+    kw.setdefault("random_state", 42)
+    return RandomForestClassifier(**kw)
+
+
+def sklearn_gbm_classifier(**kw) -> Any:
+    """HistGradientBoosting — usually the strongest tabular baseline."""
+    from sklearn.ensemble import HistGradientBoostingClassifier
+    kw.setdefault("max_iter", 200)
+    kw.setdefault("learning_rate", 0.05)
+    kw.setdefault("max_leaf_nodes", 15)
+    kw.setdefault("l2_regularization", 1.0)
+    kw.setdefault("random_state", 42)
+    return HistGradientBoostingClassifier(**kw)
+
+
+def sklearn_ridge_regressor(**kw) -> Any:
+    from sklearn.linear_model import Ridge
+    return Ridge(**kw)
+
+
+def sklearn_factory(name: str):
+    """Return a zero-arg factory for evaluate_classifier's model_factory.
+
+    Usage: evaluate_classifier(sklearn_factory("rf"), X, y, ...)
+    """
+    table = {
+        "logistic": sklearn_logistic,
+        "rf": sklearn_rf_classifier,
+        "gbm": sklearn_gbm_classifier,
+        "ridge": sklearn_ridge_regressor,
+        "xgb": xgb_classifier,
+        "lgbm": lgbm_classifier,
+    }
+    if name not in table:
+        raise ValueError(f"unknown sklearn factory {name!r}; "
+                         f"choices: {sorted(table)}")
+    return lambda: table[name]()
+
+
+def xgb_classifier(**kw) -> Any:
+    """XGBoost classifier — optional dep; import error propagates clearly."""
+    from xgboost import XGBClassifier
+    kw.setdefault("n_estimators", 200)
+    kw.setdefault("max_depth", 4)
+    kw.setdefault("learning_rate", 0.05)
+    kw.setdefault("reg_lambda", 1.0)
+    kw.setdefault("random_state", 42)
+    kw.setdefault("eval_metric", "logloss")
+    return XGBClassifier(**kw)
+
+
+def lgbm_classifier(**kw) -> Any:
+    """LightGBM classifier — optional dep."""
+    from lightgbm import LGBMClassifier
+    kw.setdefault("n_estimators", 200)
+    kw.setdefault("num_leaves", 15)
+    kw.setdefault("learning_rate", 0.05)
+    kw.setdefault("reg_lambda", 1.0)
+    kw.setdefault("random_state", 42)
+    kw.setdefault("verbose", -1)
+    return LGBMClassifier(**kw)

@@ -231,13 +231,18 @@ def eval_models_cmd(models: str, limit: int) -> None:
 
 @cli.command("backtest")
 @click.option("--rule", default="mom_12_1",
-              type=click.Choice(["mom_12_1", "sma200", "buy_hold"]))
+              type=click.Choice(["mom_12_1", "sma200", "buy_hold",
+                                 "zscore_mr", "bollinger_mr", "rsi_rev",
+                                 "voladj_mom", "tsmom", "donchian",
+                                 "dual_mom"]))
 @click.option("-m", "--market", default="US")
 @click.option("--limit", type=int, default=50)
 @click.option("--horizon", type=int, default=21)
-@click.option("--cost-bps", type=float, default=20.0)
+@click.option("--cost-bps", type=float, default=None,
+              help="Per-side cost in bps; omit for market-specific "
+                   "schedule (IN ~12bps, US ~0.5bps)")
 def backtest_cmd(rule: str, market: str, limit: int, horizon: int,
-                 cost_bps: float) -> None:
+                 cost_bps: float | None) -> None:
     """Point-in-time backtest of a built-in rule over stored prices."""
     import json
 
@@ -247,6 +252,13 @@ def backtest_cmd(rule: str, market: str, limit: int, horizon: int,
         "mom_12_1": bt.mom_12_1_signal(),
         "sma200": bt.sma200_trend,
         "buy_hold": bt.buy_and_hold_baseline(),
+        "zscore_mr": bt.zscore_mr_signal(),
+        "bollinger_mr": bt.bollinger_mr_signal(),
+        "rsi_rev": bt.rsi_reversion_signal(),
+        "voladj_mom": bt.vol_adj_momentum_signal(),
+        "tsmom": bt.tsmom_signal(),
+        "donchian": bt.donchian_breakout_signal(),
+        "dual_mom": bt.dual_momentum_signal(),
     }
     res = bt.evaluate_universe(market.upper(), fns[rule], limit=limit,
                                horizon=horizon, cost_bps=cost_bps,
@@ -518,6 +530,44 @@ def portfolio_cmd(market: str, symbols: str, limit: int) -> None:
     click.echo(json.dumps(out, indent=2, default=str))
 
 
+@cli.command("size")
+@click.option("-m", "--market", default="US")
+@click.option("--symbols", default="",
+              help="Comma-separated; default: first stored symbols")
+@click.option("--limit", type=int, default=10)
+@click.option("--equity", type=float, default=100_000.0)
+@click.option("--top", type=int, default=10)
+@click.option("--stop", type=float, default=0.05,
+              help="Stop-loss fraction for fixed_risk (0 disables)")
+def size_cmd(market: str, symbols: str, limit: int, equity: float,
+             top: int, stop: float) -> None:
+    """Compare position-sizing rules over stored OHLCV bars."""
+    import json
+
+    from apex.analysis import prices as price_store
+    from apex.analysis import sizing as sz
+
+    country = "IN" if market.lower() in {"india", "in"} else "US"
+    if symbols:
+        syms = [s.strip().upper() for s in symbols.split(",") if s.strip()]
+    else:
+        root = price_store.SETTINGS.price_dir / country
+        syms = sorted(p.stem for p in root.glob("*.parquet"))[:limit] \
+            if root.exists() else []
+    bars = {}
+    for sym in syms:
+        df = price_store.load(country, sym)
+        if len(df) >= 60:
+            bars[sym] = df
+    if not bars:
+        click.echo(json.dumps({"error": "no symbols with >=60 bars"}))
+        sys.exit(2)
+    out = sz.compare_sizing(bars, equity=equity, top=top,
+                            stop_loss=stop if stop > 0 else None)
+    out["market"] = country
+    click.echo(json.dumps(out, indent=2, default=str))
+
+
 @cli.command("event-study")
 @click.argument("symbol")
 @click.option("-m", "--market", default="us")
@@ -690,10 +740,15 @@ def forensics_cmd(symbol: str, market: str) -> None:
 @click.option("-m", "--market", default="us")
 @click.option("--period", default="2y")
 @click.option("--window", type=int, default=60)
+@click.option("--backtest", is_flag=True,
+              help="Also run the two-leg z-score backtest")
+@click.option("--entry-z", type=float, default=2.0)
+@click.option("--exit-z", type=float, default=0.5)
 def pairs_cmd(symbol_a: str, symbol_b: str, market: str,
-              period: str, window: int) -> None:
+              period: str, window: int, backtest: bool,
+              entry_z: float, exit_z: float) -> None:
     """Pairs-trading diagnostics: hedge ratio, spread z-score,
-    mean-reversion half-life. Diagnostics only — not a trade signal."""
+    mean-reversion half-life. --backtest adds the two-leg engine."""
     import json
 
     import yfinance as yf
@@ -709,6 +764,9 @@ def pairs_cmd(symbol_a: str, symbol_b: str, market: str,
     out = pair_mod.pairs_diagnostics(ca, cb, window=window)
     out["symbols"] = [symbol_a.upper(), symbol_b.upper()]
     out["market"] = country
+    if backtest:
+        out["backtest"] = pair_mod.pairs_backtest(
+            ca, cb, entry_z=entry_z, exit_z=exit_z)
     click.echo(json.dumps(out, indent=2, default=str))
 
 
@@ -798,6 +856,416 @@ def validate_cmd(symbol: str, market: str, period: str,
         "bootstrap_sharpe": val.bootstrap_ci(rets, stat="sharpe",
                                              n_boot=1000),
     }
+    click.echo(json.dumps(out, indent=2, default=str))
+
+
+@cli.command("magic")
+@click.option("-m", "--market", default="US")
+@click.option("--limit", type=int, default=40,
+              help="Max symbols to fetch (each costs ~3 yfinance calls)")
+@click.option("--symbols", default="",
+              help="Comma-separated tickers; default = stored price universe")
+@click.option("--top-frac", type=float, default=0.2)
+@click.option("--progress", is_flag=True)
+def magic_cmd(market: str, limit: int, symbols: str, top_frac: float,
+              progress: bool) -> None:
+    """Magic Formula (Greenblatt ROC+EY) screen over a bounded universe."""
+    import json
+
+    from apex.analysis import magic_formula as mf
+    from apex.analysis import prices as price_store
+
+    country = "IN" if market.lower() in {"india", "in"} else "US"
+    if symbols.strip():
+        syms = [s.strip().upper() for s in symbols.split(",") if s.strip()]
+    else:
+        root = price_store.SETTINGS.price_dir / country
+        syms = sorted(p.stem for p in root.glob("*.parquet")) \
+            if root.exists() else []
+        # stored stems for IN are already .NS-suffixed; keep as-is
+    if not syms:
+        click.echo(json.dumps({"error": "empty universe — pass --symbols "
+                                       "or populate data/prices/<mkt>/"}))
+        sys.exit(2)
+    syms = syms[:limit]
+    if progress:
+        click.echo(f"screening {len(syms)} {country} symbols…", err=True)
+    out = mf.screen_universe(syms, market=country, top_frac=top_frac,
+                             progress=progress)
+    click.echo(json.dumps(out, indent=2, default=str))
+
+
+@cli.command("pit-panel")
+@click.option("--as-of", default="",
+              help="YYYY-MM-DD; default = today")
+@click.option("--country", default="", help="US or IN; default = all")
+@click.option("--coverage", is_flag=True,
+              help="Show snapshot-history coverage instead of a panel")
+def pit_panel_cmd(as_of: str, country: str, coverage: bool) -> None:
+    """Point-in-time fundamentals panel from snapshot history."""
+    import json
+    from datetime import date as _date
+
+    from apex.analysis import pit_panel as pp
+    from apex.db import SessionLocal
+
+    with SessionLocal() as s:
+        if coverage:
+            out = pp.coverage_report(s, country=country or None)
+        else:
+            d = _date.fromisoformat(as_of) if as_of else _date.today()
+            panel = pp.panel_asof(s, d, country=country or None)
+            out = {"as_of": d.isoformat(), "n_symbols": len(panel),
+                   "symbols": sorted(panel)[:200],
+                   "sample": {k: panel[k] for k in sorted(panel)[:5]},
+                   "coverage": pp.coverage_report(s, country=country or None)}
+    click.echo(json.dumps(out, indent=2, default=str))
+
+
+@cli.command("search")
+@click.argument("query")
+@click.option("--limit", type=int, default=8)
+def search_cmd(query: str, limit: int) -> None:
+    """Keyword search across methodology resources, documents, news."""
+    import json
+
+    from apex.research import search as search_mod
+
+    out = search_mod.search(query, limit=limit)
+    click.echo(json.dumps(out, indent=2, default=str))
+
+
+@cli.command("zoo-status")
+def zoo_status_cmd() -> None:
+    """Model-zoo capability map: runnable vs stubbed per family."""
+    import json
+
+    from apex.ml import zoo
+
+    click.echo(json.dumps(zoo.zoo_status(), indent=2))
+
+
+@cli.command("zoo-train")
+@click.argument("model")
+@click.option("-m", "--market", default="US")
+@click.option("--task", default="C_outperform",
+              help="A_rank|B_return|C_outperform|D_downside|E_trend|F_event")
+@click.option("--horizon", default="20d")
+@click.option("--limit", type=int, default=40)
+@click.option("--symbols", default="")
+def zoo_train_cmd(model: str, market: str, task: str, horizon: str,
+                  limit: int, symbols: str) -> None:
+    """Build a dataset and train+eval one zoo model end-to-end."""
+    import json
+
+    from apex.ml import datasets as ds_mod
+    from apex.ml import zoo
+
+    syms = [s.strip().upper() for s in symbols.split(",") if s.strip()] \
+        or None
+    ds = ds_mod.build_dataset(market, task, horizon=horizon, symbols=syms,
+                              limit=limit)
+    if "error" in ds:
+        click.echo(json.dumps(ds))
+        sys.exit(2)
+    click.echo(f"dataset: {ds['n_rows']} rows × {len(ds['feature_names'])} "
+               f"features, {ds['n_symbols']} symbols, task={ds['task']}",
+               err=True)
+    out = zoo.train_eval(model, ds)
+    out["dataset_meta"] = ds["meta"]
+    click.echo(json.dumps(out, indent=2, default=str))
+
+
+@cli.command("zoo-compare")
+@click.option("-m", "--market", default="US")
+@click.option("--task", default="C_outperform")
+@click.option("--horizon", default="20d")
+@click.option("--models", default="",
+              help="Comma-separated zoo names; default: runnable classifiers")
+@click.option("--limit", type=int, default=40)
+def zoo_compare_cmd(market: str, task: str, horizon: str, models: str,
+                    limit: int) -> None:
+    """Train a set of zoo models on one dataset and rank them."""
+    import json
+
+    from apex.ml import datasets as ds_mod
+    from apex.ml import zoo
+
+    if models:
+        names = [m.strip() for m in models.split(",") if m.strip()]
+    else:
+        st = zoo.zoo_status()
+        names = [n for n in st["families"]["tree"]["runnable"]
+                 if n.endswith("_clf")] + \
+                [n for n in st["families"]["classical"]["runnable"]
+                 if n.endswith(("logistic", "svc_clf"))]
+    ds = ds_mod.build_dataset(market, task, horizon=horizon, limit=limit)
+    if "error" in ds:
+        click.echo(json.dumps(ds))
+        sys.exit(2)
+    click.echo(f"dataset: {ds['n_rows']} rows, task={ds['task']}, "
+               f"models={len(names)}", err=True)
+    results = []
+    for name in names:
+        try:
+            r = zoo.train_eval(name, ds)
+            r["model"] = name
+            results.append(r)
+            click.echo(f"  {name}: done", err=True)
+        except Exception as exc:  # noqa: BLE001
+            results.append({"model": name, "error": str(exc)[:200]})
+            click.echo(f"  {name}: FAILED {exc}", err=True)
+    ranking = zoo.compare([r for r in results if "test" in r],
+                          metric=None)
+    click.echo(json.dumps({
+        "task": ds["task"], "market": ds["market"],
+        "horizon": ds["horizon"], "n_rows": ds["n_rows"],
+        "ranking": ranking,
+        "errors": [r for r in results if "error" in r],
+    }, indent=2, default=str))
+
+
+@cli.command("zoo-registry")
+@click.option("--status", default="")
+def zoo_registry_cmd(status: str) -> None:
+    """List model_registry lifecycle rows (candidate/shadow/prod/retired)."""
+    import json
+
+    from apex.ml import zoo
+
+    click.echo(json.dumps(zoo.registry_rows(status or None), indent=2,
+                          default=str))
+
+
+@cli.command("wf-eval")
+@click.argument("model")
+@click.option("-m", "--market", default="US")
+@click.option("--task", default="C_outperform")
+@click.option("--horizon", default="20d")
+@click.option("--splitter", default="walk_forward",
+              type=click.Choice(["walk_forward", "rolling", "purged_cv"]))
+@click.option("--train", type=int, default=500)
+@click.option("--test", type=int, default=120)
+@click.option("--splits", type=int, default=5)
+@click.option("--limit", type=int, default=40)
+def wf_eval_cmd(model: str, market: str, task: str, horizon: str,
+                splitter: str, train: int, test: int, splits: int,
+                limit: int) -> None:
+    """Walk-forward / purged-CV evaluation of one zoo model."""
+    import json
+
+    from apex.ml import datasets as ds_mod
+    from apex.ml import walkforward as wf_mod
+
+    ds = ds_mod.build_dataset(market, task, horizon=horizon, limit=limit)
+    if "error" in ds:
+        click.echo(json.dumps(ds))
+        sys.exit(2)
+    out = wf_mod.evaluate_wf_factory(
+        model, ds, splitter=splitter, train_size=train, test_size=test,
+        n_splits=splits, embargo=20, label_span=20)
+    out["dataset"] = {"task": ds["task"], "n_rows": ds["n_rows"],
+                      "n_symbols": ds["n_symbols"]}
+    click.echo(json.dumps(out, indent=2, default=str))
+
+
+@cli.command("ensemble-eval")
+@click.option("-m", "--market", default="US")
+@click.option("--task", default="C_outperform")
+@click.option("--horizon", default="20d")
+@click.option("--models", default="hgb_clf,rf_clf,lgbm_clf,et_clf")
+@click.option("--limit", type=int, default=40)
+def ensemble_eval_cmd(market: str, task: str, horizon: str, models: str,
+                      limit: int) -> None:
+    """Walk-forward eval of an ensemble vs its member models."""
+    import json
+
+    import numpy as np
+    import pandas as pd
+
+    from apex.ml import datasets as ds_mod
+    from apex.ml import ensemble as ens_mod
+    from apex.ml import zoo
+
+    names = [m.strip() for m in models.split(",") if m.strip()]
+    ds = ds_mod.build_dataset(market, task, horizon=horizon, limit=limit)
+    if "error" in ds:
+        click.echo(json.dumps(ds))
+        sys.exit(2)
+    X, y, feats = zoo._xy_arrays(ds)
+    Xdf = ds["X"]
+    if "date" in Xdf.columns:
+        order = np.argsort(pd.to_datetime(Xdf["date"]).values,
+                           kind="stable")
+        X, y = X[order], y[order]
+    kind = "classification" if "binary" in str(
+        ds.get("meta", {}).get("label_kind", "")) or task != "B_return" \
+        else "regression"
+    out = ens_mod.evaluate_ensemble(names, X, y, kind=kind,
+                                    train_size=500, test_size=120,
+                                    n_splits=4)
+    out["dataset"] = {"task": ds["task"], "n_rows": ds["n_rows"]}
+    click.echo(json.dumps(out, indent=2, default=str))
+
+
+@cli.command("recommend")
+@click.option("-m", "--market", default="US")
+@click.option("--task", default="C_outperform")
+@click.option("--horizon", default="20d")
+@click.option("--top", type=int, default=20)
+@click.option("--limit", type=int, default=60)
+@click.option("--models", default="")
+def recommend_cmd(market: str, task: str, horizon: str, top: int,
+                  limit: int, models: str) -> None:
+    """Ranked, explained, invalidation-aware recommendations."""
+    import json
+
+    from apex.research import recommender
+
+    names = [m.strip() for m in models.split(",") if m.strip()] or None
+    out = recommender.recommend_market(
+        market, task=task, horizon=horizon, top_n=top, limit=limit,
+        models=names)
+    click.echo(json.dumps(out, indent=2, default=str))
+
+
+@cli.command("alpha-search")
+@click.option("-m", "--market", default="US")
+@click.option("--tasks", default="C_outperform",
+              help="Comma-separated task keys")
+@click.option("--horizons", default="20d")
+@click.option("--blocks", default="all,momentum")
+@click.option("--models", default="")
+@click.option("--limit", type=int, default=40)
+@click.option("--max-evals", type=int, default=24)
+@click.option("--no-wf", is_flag=True, help="Skip walk-forward confirm")
+def alpha_search_cmd(market: str, tasks: str, horizons: str, blocks: str,
+                     models: str, limit: int, max_evals: int,
+                     no_wf: bool) -> None:
+    """Bounded automated alpha discovery across zoo × features × tasks."""
+    import json
+
+    from apex.ml import alphasearch
+
+    out = alphasearch.alpha_search(
+        market,
+        tasks=tuple(t.strip() for t in tasks.split(",") if t.strip()),
+        horizons=tuple(h.strip() for h in horizons.split(",") if h.strip()),
+        feature_blocks=tuple(b.strip() for b in blocks.split(",")
+                             if b.strip()),
+        models=[m.strip() for m in models.split(",") if m.strip()] or None,
+        limit=limit, max_evals=max_evals, wf_confirm=not no_wf)
+    click.echo(json.dumps(out, indent=2, default=str))
+
+
+def _load_bars(country: str, sym: str):
+    """Load OHLCV bars for a symbol; fetch from yfinance if absent."""
+    from apex.analysis import prices as price_store
+
+    df = price_store.load(country, sym)
+    if df.empty:
+        yf = f"{sym}.NS" if country == "IN" else sym
+        df = price_store.fetch_yf(yf, period="2y")
+    return df
+
+
+@cli.command("stats-run")
+@click.argument("symbol")
+@click.option("-m", "--market", default="US")
+@click.option("--model", default="arima",
+              type=click.Choice(["arima", "sarima", "garch", "egarch",
+                                 "kalman", "hmm"]))
+@click.option("--horizon", type=int, default=20)
+@click.option("--window", type=int, default=0, help="0 = all stored")
+def stats_run_cmd(symbol: str, market: str, model: str, horizon: int,
+                  window: int) -> None:
+    """Per-series statistical model (ARIMA/GARCH/Kalman/HMM)."""
+    import json
+
+    from apex.ml import statistical
+
+    country = "IN" if market.lower() in {"india", "in"} else "US"
+    df = _load_bars(country, symbol)
+    if df.empty:
+        click.echo(json.dumps({"error": f"no bars for {symbol} ({country})"}))
+        sys.exit(2)
+    out = statistical.run_series(
+        df, model, horizon=horizon, window=window or None)
+    out["symbol"] = symbol
+    out["market"] = country
+    click.echo(json.dumps(out, indent=2, default=str))
+
+
+@cli.command("quantile")
+@click.option("-m", "--market", default="US")
+@click.option("--horizon", default="20d")
+@click.option("--symbol", default="", help="Single symbol, else panel")
+@click.option("--limit", type=int, default=40)
+@click.option("--qs", default="0.05,0.25,0.5,0.75,0.95")
+def quantile_cmd(market: str, horizon: str, symbol: str, limit: int,
+                 qs: str) -> None:
+    """Quantile return bands — distributional forecasts, not points."""
+    import json
+
+    import numpy as np
+
+    from apex.ml import quantile as qmod
+
+    qs_t = tuple(float(q) for q in qs.split(",") if q.strip())
+    country = "IN" if market.lower() in {"india", "in"} else "US"
+    if symbol:
+        out = qmod.predict_symbol_bands(country, symbol,
+                                        horizon=horizon, quantiles=qs_t)
+    else:
+        from apex.ml import datasets as ds_mod
+        ds = ds_mod.build_dataset(country, "B_return", horizon=horizon,
+                                  limit=limit)
+        if "error" in ds:
+            click.echo(json.dumps(ds))
+            sys.exit(2)
+        out = qmod.predict_bands(ds, quantiles=qs_t)
+        out["market"] = country
+    click.echo(json.dumps(out, indent=2, default=str))
+
+
+@cli.command("zoo-importance")
+@click.argument("model")
+@click.option("-m", "--market", default="US")
+@click.option("--task", default="C_outperform")
+@click.option("--horizon", default="20d")
+@click.option("--limit", type=int, default=40)
+@click.option("--repeats", type=int, default=5)
+def zoo_importance_cmd(model: str, market: str, task: str, horizon: str,
+                       limit: int, repeats: int) -> None:
+    """Permutation feature importance for a zoo model on the panel."""
+    import json
+
+    import numpy as np
+    import pandas as pd
+
+    from apex.ml import datasets as ds_mod
+    from apex.ml import importance as imp_mod
+    from apex.ml import tasks as task_mod
+    from apex.ml import zoo
+
+    ds = ds_mod.build_dataset(market, task, horizon=horizon, limit=limit)
+    if "error" in ds:
+        click.echo(json.dumps(ds))
+        sys.exit(2)
+    X, y, feats = zoo._xy_arrays(ds)
+    Xdf = ds["X"]
+    if "date" in Xdf.columns:
+        order = np.argsort(pd.to_datetime(Xdf["date"]).values,
+                           kind="stable")
+        X, y = X[order], y[order]
+    kind = task_mod.TASKS.get(task, {}).get("kind", "binary")
+    kind = "classification" if kind in ("binary", "binary+regression") \
+        else "regression"
+    if kind == "classification" and len(np.unique(y)) > 2:
+        y = (y > np.nanmedian(y)).astype(float)
+    out = imp_mod.permutation_importance(
+        model, X, y, feats, kind=kind, n_repeats=repeats)
+    out["dataset"] = {"task": task, "n_rows": ds["n_rows"]}
     click.echo(json.dumps(out, indent=2, default=str))
 
 

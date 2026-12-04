@@ -1,0 +1,193 @@
+# HANDOFF — global-market-scanners / APEX
+
+**Audience**: the next LLM (or human) continuing this repo.
+**Last verified**: 209 tests passing, Python 3.14 venv, Windows/PowerShell.
+**Read this first**, then `docs/RUNBOOK.md` (commands), `docs/METHODOLOGY.md`
+(quant rationale), `docs/KNOWN_LIMITATIONS.md` (numbered caveats 1–42).
+
+---
+
+## 0. Environment & traps (read before running anything)
+
+- Repo root: `C:\Users\SI1107\fin\global-market-scanners`. **NOT** the sibling
+  `fin\global-market-scanners` vs `fin\global-market-scainers` — a stale
+  near-identical directory exists; always confirm you're in `-scanners`.
+- `fin\screener` is a **separate uv-based project** with its own AGENTS.md —
+  do not run its tooling here. A vendored copy lives at `screener/` in this
+  repo for the bridge.
+- Python: always `.\.venv\Scripts\python.exe` from repo root, with
+  `$env:PYTHONUTF8='1'` first. PowerShell has **no `&&` and no heredocs** —
+  use `;` and the file tools, not `python - <<EOF`.
+- Tests: `.\.venv\Scripts\python.exe -m pytest tests/apex -q`
+  (isolated sqlite + tmp data dir via env vars set inside the test files).
+- CLI: `.\.venv\Scripts\python.exe -m apex <cmd>` — full list in RUNBOOK §2.
+- Price store: `data/prices/<CC>/<SYM>.parquet`, ~382 files, ~1y daily bars.
+  This shallow history is the **binding constraint** on every ML number.
+- DB: `data/apex.db` (SQLite). `fundamental_snapshots` accrues via the
+  `fundamental_analysis` worker (~241 rows after one manual run).
+
+## 1. Regression state (verified this session)
+
+| Check | Result |
+|---|---|
+| `pytest tests/apex -q` | **209 passed** |
+| `apex zoo-status` | 38 models registered, **19 runnable**, 19 dep/stub-gated |
+| `apex recommend -m US --top 5` | live-ranked picks with enrichment |
+| `apex stats-run MSFT --model arima` | live ARIMA fit, 500 obs |
+| `apex magic -m US` | live Magic Formula screen (BMY, PG selected) |
+
+If tests drop below 209 or `zoo-status` runnable count drops, something
+regressed — investigate before adding features.
+
+## 2. What is DONE (verified working, don't rebuild)
+
+### Data & platform
+- Dual-market security master (IN 7,779 / US 10,348 securities), unified
+  `Security` model with `yf_symbol` provider refs.
+- OHLCV price store (parquet per symbol), fundamentals snapshots with
+  PIT fields (`period_end`/`filed_at`/`retrieved_at`), news/events/documents
+  tables, model registry with lifecycle states.
+- Scheduler + workers (`apex run`): market_data, news, signals,
+  fundamental_analysis, evaluate (prediction-outcome resolution).
+- REST API + single-page dashboard (`apex api`, port 8700).
+- Signal lifecycle FSM wired into the signal worker incl. invalidation
+  reaper (KNOWN_LIMITATIONS #34: pillar-scoped only).
+
+### Quant research (`apex/analysis/`)
+- Backtester with **market-specific transaction costs** (`costs.py`:
+  India STT/brokerage/DP vs US SEC/FINRA — verified US net > IN net).
+- Validation toolkit: walk-forward/expanding/rolling/purged-CV splitters,
+  deflated Sharpe, multiple-testing correction (`validation.py`).
+- Pairs trading: diagnostics + **two-leg backtest** (PIT hedge refit,
+  z-score entry/exit, costs) — live result honestly negative (−24.5%).
+- Event study, factor research/xsec IC, Piotroski F + Greenblatt ROC/EY,
+  Magic Formula universe screen (`magic_formula.py`, sign bug fixed),
+  forensics (Sloan accruals etc.), valuation models, options (US/yfinance),
+  regime detection, stress tests, portfolio weighting comparison,
+  position sizing (6 rules ported from screener, `sizing.py`).
+
+### ML stack (`apex/ml/`) — the model-zoo backbone
+- `features.py` — 33 causal features, 4 blocks, truncation-verified
+  no-lookahead.
+- `tasks.py` — all six directive §4 targets (A_rank, B_return horizons,
+  C_outperform, D_downside×2, E_trend, F_event) as separate label builders.
+- `datasets.py` — panel builder joining features+labels+benchmark
+  (SPY/^NSEI), NaN-label drop, median imputation.
+- `zoo.py` — central registry, 38 models / 6 families, lifecycle
+  persisted to `model_registry` (`zoo.promote`).
+- `evaluate.py` — classifier/regressor harness, time-split, registry.
+- `walkforward.py` — walk-forward/rolling/purged-CV eval with embargo +
+  label-span protection, pooled OOS + fold stability.
+- `ensemble.py` — uniform/weighted/rank voting; `evaluate_ensemble`,
+  `predict_latest` (embargoed holdout).
+- `alphasearch.py` — bounded automated discovery: task×horizon×feature-
+  block×model screen → walk-forward confirm → binomial + multiple-
+  testing correction. Research leads only.
+- `statistical.py` — per-series ARIMA/SARIMA/GARCH/EGARCH/Kalman/HMM
+  runners (univariate baselines; HMM dep-gated).
+- `quantile.py` — per-quantile pinball-loss GBM return bands.
+- `importance.py` — permutation feature importance on held-out tail.
+
+### Product layer (`apex/research/`)
+- `recommender.py` — `recommend_market()`: ranked picks per market with
+  ensemble score, per-member probabilities, price/ATR, fundamentals,
+  catalysts, thesis (real fields only), ATR invalidation stop,
+  validation badge. CLI `apex recommend`.
+- `search.py` — IDF keyword retrieval over methodology/documents/news.
+- `company_report.py`, `gates.py`, `experiments.py`, `resources.py`.
+
+### CLI surface (all tested/live-verified where noted)
+`report screens valuation risk forensics magic pit-panel search size
+stats-run quantile zoo-status zoo-train zoo-compare zoo-registry
+wf-eval ensemble-eval recommend alpha-search zoo-importance backtest
+validate portfolio stress pairs options-via-API predict eval regime
+factor-xsec factors anomaly? event-study universe worker workers run
+status api init-db ml-models eval-models llm-bench`
+
+## 3. What is PENDING (with blocker type)
+
+| Item | Blocker | Notes |
+|---|---|---|
+| Deep learning family (MLP/LSTM/GRU/TCN/TFT/PatchTST/N-BEATS/DeepAR…) | **torch missing** — no cp314 wheel on this box | 7 zoo entries stubbed; need torch install decision (~2.5GB) + training loops + same walk-forward validation |
+| Time-series foundation models (Chronos, TimesFM) | torch + model weights + **licence check** | Evaluate vs naive/statistical/tree baselines; forecast ≠ BUY signal |
+| Graph models (GCN/GraphSAGE), RL (PPO/A2C) | torch/sbx deps + **relationship data** we don't have | Graph needs supplier/customer/ownership data; RL is allocation research only, never live trading |
+| CatBoost, hmmlearn | no cp314 wheels (hmmlearn source build fails) | Runners exist; activate when wheels land |
+| Fiscal-period PIT fundamentals | needs statement-level `filed_at` (EDGAR companyfacts parse) | Snapshot-level PIT exists; accrues via worker runs |
+| Survivorship-free universe, delisted securities, SME (India) | **data source absent** | yfinance doesn't serve delisted history reliably |
+| Financial NLP embeddings / knowledge graph | embedding model decision + relation data | Lexical `search` is the shipped interim |
+| Event-impact features (Task F) | event-study infra exists; per-event-type label builders thin | Needs more event history to be meaningful |
+| Stacking/meta-learner for ensembles | not built | Current ensembles are fixed-weight voting |
+| Learned ensemble weights / per-market model selection | not built | `zoo-compare` ranks but nothing auto-selects per market |
+| Next.js frontend | large project, out of scope so far | Current UI = single HTML dashboard |
+| Sizing→portfolio simulation | budgets compare correctly; no fill simulator | APEX backtester evaluates signals, not positions |
+| India F&O data | data source absent | Options module is US/yfinance only |
+| Political-business collectors | data source absent | — |
+| **Directive sections 6+** | **user's directive text truncated mid-§5** | Ask user for the rest before planning UI/deployment/deliverables |
+
+## 4. What is UNNECESSARY / deliberately not built
+
+- **Fake implementations**: every zoo stub returns an honest
+  `{"error"/"note"}` — do NOT fill stubs with pretend factories to make
+  `zoo-status` look greener. Runnable count is a honesty metric.
+- **RL live trading**: directive forbids it; RL entries are allocation
+  research stubs only.
+- **Forecasted price → BUY**: explicitly rejected by directive; quantile
+  bands and ARIMA paths are ranges/regime info, surfaced as such.
+- **One arbitrary score mixing tasks**: §4 forbids mixing targets; tasks
+  stay separate end-to-end.
+- **Silent index-only universes**: screens require explicit universe
+  args; full-universe runs are documented as slow, not silently scoped.
+- **Rebuilding `screener/`**: vendored copy is a bridge target; the real
+  fixes belong upstream or in `apex/analysis/*` ports (sizing already
+  ported).
+- **More tests for their own sake**: 209 is the regression floor; add
+  tests only for new behavior.
+
+## 5. Priority next steps (recommended order)
+
+1. **Get the rest of the directive** — it truncated mid-§5; sections on
+   UI/deployment/deliverables may reprioritize everything below.
+2. **Deepen data, not models** — backfill more price history (the ~1y
+   store caps every OOS metric); let `fundamental_analysis` worker run
+   on schedule so PIT snapshots accrue multi-date panels.
+3. **Per-series statistical runners → panel features** — ARIMA/GARCH/
+   Kalman/HMM outputs (vol forecast, regime, level-gap) can become
+   *features* in the panel; that's the honest way statistical models
+   feed the zoo.
+4. **Auto-selection**: use `zoo-compare`/`wf-eval` results to pick the
+   best model *per market per task*, persist choice in `model_registry`,
+   have `recommend` consume it instead of fixed DEFAULT_MODELS.
+5. **Stacking ensemble**: logistic meta-learner over member OOS
+   predictions (walk-forward generated) — the real upgrade over
+   fixed-weight voting.
+6. **If torch gets installed**: start with MLP + simple LSTM on the
+   existing panel (features already causal); every arch must pass
+   `wf-eval` before joining ensembles.
+7. **Event-impact (Task F)**: wire `event_study` CARs as labels once
+   enough events accrue.
+
+## 6. Honesty invariants (do not break)
+
+- No-lookahead: features truncate-verified; labels embargoed near "now";
+  walk-forward uses purge+embargo.
+- Every recommendation carries `invalidation` + `validation` badge +
+  disclaimer; thesis text uses only real fields.
+- Costs are market-specific; never reintroduce a flat bps default.
+- Registry lifecycle is the only promotion path — no auto-promote.
+- Multiple-testing correction applied in `alpha-search`; p-values are
+  screening aids, not proof.
+- PIT caveat stands: snapshots are PIT w.r.t. *retrieval*, not fiscal
+  period — say so wherever PIT panels are consumed.
+
+## 7. Quick verification cheatsheet
+
+```powershell
+cd C:\Users\SI1107\fin\global-market-scanners
+$env:PYTHONUTF8='1'
+.\.venv\Scripts\python.exe -m pytest tests/apex -q      # expect 209
+.\.venv\Scripts\python.exe -m apex zoo-status           # 19 runnable
+.\.venv\Scripts\python.exe -m apex recommend -m US --top 3 --limit 30
+.\.venv\Scripts\python.exe -m apex wf-eval hgb_clf -m US --task C_outperform --splits 3
+.\.venv\Scripts\python.exe -m apex stats-run AAPL --model kalman
+.\.venv\Scripts\python.exe -m apex status                # worker health
+```

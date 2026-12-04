@@ -127,17 +127,33 @@ def snapshot_security(sec: Security) -> FundamentalSnapshot | None:
     flags = compute_quality_flags(metrics)
     metrics["_flags"] = flags  # type: ignore[assignment]
 
+    today = date.today()
     with SessionLocal() as s:
-        snap = FundamentalSnapshot(
-            security_id=sec.security_id,
-            period_end=date.today(),
-            metric_set=METRIC_SET,
-            metrics={k: v for k, v in metrics.items() if not k.startswith("_")}
-            | {"flags": flags},
-            source="yfinance.info",
-            retrieved_at=_utcnow(),
-        )
-        s.add(snap)
+        # Unique key is (security_id, period_end, metric_set); period_end is
+        # the retrieval date for current_v1 snapshots, so a same-day rerun
+        # must update in place rather than violate the constraint.
+        snap = s.execute(
+            select(FundamentalSnapshot).where(
+                FundamentalSnapshot.security_id == sec.security_id,
+                FundamentalSnapshot.period_end == today,
+                FundamentalSnapshot.metric_set == METRIC_SET,
+            )
+        ).scalar_one_or_none()
+        payload = {k: v for k, v in metrics.items() if not k.startswith("_")} \
+            | {"flags": flags}
+        if snap is None:
+            snap = FundamentalSnapshot(
+                security_id=sec.security_id,
+                period_end=today,
+                metric_set=METRIC_SET,
+                metrics=payload,
+                source="yfinance.info",
+                retrieved_at=_utcnow(),
+            )
+            s.add(snap)
+        else:
+            snap.metrics = payload
+            snap.retrieved_at = _utcnow()
         s.commit()
         return snap
 
