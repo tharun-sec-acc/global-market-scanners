@@ -1841,6 +1841,157 @@ def foundation_eval_cmd(symbol: str, market: str, model: str,
     click.echo(json.dumps(out, indent=2, default=str))
 
 
+@cli.group("evidence")
+def evidence_group() -> None:
+    """Inspect the evidence plane: events, provenance, investigations."""
+
+
+@evidence_group.command("symbol")
+@click.argument("symbol")
+@click.option("-m", "--market", default="IN")
+@click.option("--days", type=int, default=90)
+@click.option("--limit", type=int, default=25)
+def evidence_symbol_cmd(symbol: str, market: str, days: int,
+                        limit: int) -> None:
+    """Event timeline for one symbol with provenance fields."""
+    import json
+    from datetime import datetime, timedelta
+
+    from sqlalchemy import select
+
+    from apex.db import SessionLocal
+    from apex.models import (Event, EventSecurity, EventType, Security,
+                             SourceTier, VerificationStatus)
+
+    country = market.upper()
+    since = datetime.utcnow() - timedelta(days=days)
+    with SessionLocal() as s:
+        sec = s.execute(select(Security).where(
+            Security.symbol == symbol.upper(),
+            Security.country == country)).scalars().first()
+        if sec is None:
+            click.echo(json.dumps({"error": f"security not found: "
+                                   f"{symbol} ({country})"}))
+            sys.exit(2)
+        rows = s.execute(
+            select(Event)
+            .join(EventSecurity,
+                  EventSecurity.event_id == Event.event_id)
+            .where(EventSecurity.security_id == sec.security_id,
+                   (Event.event_date >= since) |
+                   (Event.published_at >= since))
+            .order_by(Event.event_date.desc().nullslast())
+            .limit(limit)).scalars().all()
+    out = [{
+        "event_id": e.event_id,
+        "type": e.event_type.value,
+        "headline": e.headline[:200],
+        "event_date": str(e.event_date),
+        "published_at": str(e.published_at),
+        "materiality": round(e.materiality, 3),
+        "direction": e.direction,
+        "confidence": e.confidence,
+        "source_tier": e.source_tier.value,
+        "verification": e.verification.value,
+        "evidence_kind": (e.evidence or {}).get("kind"),
+        "evidence_keys": sorted((e.evidence or {}).keys())[:12],
+        "model_version": e.model_version,
+    } for e in rows]
+    click.echo(json.dumps({
+        "symbol": sec.symbol, "market": country, "days": days,
+        "n_events": len(out), "events": out,
+        "note": "evidence_kind/kind links each event to its source "
+                "payload; use `evidence event <id>` for the full record",
+    }, indent=2, default=str))
+
+
+@evidence_group.command("event")
+@click.argument("event_id")
+def evidence_event_cmd(event_id: str) -> None:
+    """Full provenance dump for one event (incl. evidence payloads)."""
+    import json
+
+    from sqlalchemy import select
+
+    from apex.db import SessionLocal
+    from apex.models import Event, EventSecurity, Security
+
+    with SessionLocal() as s:
+        ev = s.get(Event, event_id)
+        if ev is None:
+            click.echo(json.dumps({"error": "event not found"}))
+            sys.exit(2)
+        links = s.execute(
+            select(Security.symbol, EventSecurity.role)
+            .join(EventSecurity,
+                  EventSecurity.security_id == Security.security_id)
+            .where(EventSecurity.event_id == ev.event_id)).all()
+    click.echo(json.dumps({
+        "event_id": ev.event_id, "type": ev.event_type.value,
+        "country": ev.country, "sector": ev.sector,
+        "headline": ev.headline, "summary": ev.summary,
+        "event_date": str(ev.event_date),
+        "published_at": str(ev.published_at),
+        "created_at": str(ev.created_at),
+        "confidence": ev.confidence, "materiality": ev.materiality,
+        "sentiment": ev.sentiment, "direction": ev.direction,
+        "source_tier": ev.source_tier.value,
+        "verification": ev.verification.value,
+        "model_version": ev.model_version,
+        "securities": [{"symbol": sym, "role": role}
+                       for sym, role in links],
+        "evidence": ev.evidence,
+        "contradictory_evidence": ev.contradictory_evidence,
+    }, indent=2, default=str))
+
+
+@evidence_group.command("investigation")
+@click.argument("inv_id")
+def evidence_inv_cmd(inv_id: str) -> None:
+    """Full investigation trail: plan, tasks, findings, evidence."""
+    import json
+
+    from apex.orchestrator.orchestrator import get_investigation
+
+    out = get_investigation(inv_id)
+    if out is None:
+        click.echo(json.dumps({"error": "investigation not found"}))
+        sys.exit(2)
+    click.echo(json.dumps(out, indent=2, default=str))
+
+
+@evidence_group.command("summary")
+@click.option("-m", "--market", default="IN")
+@click.option("--days", type=int, default=7)
+def evidence_summary_cmd(market: str, days: int) -> None:
+    """Provenance health: event counts by type/tier/verification."""
+    import json
+    from collections import Counter
+    from datetime import datetime, timedelta
+
+    from sqlalchemy import select
+
+    from apex.db import SessionLocal
+    from apex.models import Event
+
+    since = datetime.utcnow() - timedelta(days=days)
+    with SessionLocal() as s:
+        rows = s.execute(select(Event).where(
+            (Event.event_date >= since) |
+            (Event.published_at >= since),
+            Event.country == market.upper()).limit(2000)).scalars().all()
+    click.echo(json.dumps({
+        "market": market.upper(), "days": days, "n_events": len(rows),
+        "by_type": dict(Counter(e.event_type.value for e in rows)
+                        .most_common(15)),
+        "by_tier": dict(Counter(e.source_tier.value for e in rows)),
+        "by_verification": dict(Counter(e.verification.value
+                                        for e in rows)),
+        "material_events": sum(1 for e in rows
+                               if e.materiality >= 0.6),
+    }, indent=2, default=str))
+
+
 @cli.command("api")
 @click.option("--host", default="127.0.0.1")
 @click.option("--port", type=int, default=8700)
