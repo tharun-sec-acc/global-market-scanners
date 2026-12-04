@@ -52,8 +52,12 @@ FEEDS: list[dict[str, str]] = [
     {"name": "marketwatch-top", "url": "https://feeds.marketwatch.com/marketwatch/topstories/", "market": "US"},
     {"name": "sec-press", "url": "https://www.sec.gov/news/pressreleases.rss", "market": "US"},
     {"name": "fed-press", "url": "https://www.federalreserve.gov/feeds/press_all.xml", "market": "US"},
+    {"name": "cnbc-markets", "url": "https://www.cnbc.com/id/100003114/device/rss/rss.html", "market": "US"},
+    {"name": "yahoo-markets", "url": "https://feeds.finance.yahoo.com/rss/2.0/headline?s=%5EGSPC&region=US&lang=en-US", "market": "US"},
+    {"name": "ft-markets", "url": "https://www.ft.com/rss/home", "market": "GLOBAL"},
     # Macro / cross-market
     {"name": "ecb-press", "url": "https://www.ecb.europa.eu/rss/press.html", "market": "GLOBAL"},
+    {"name": "worldbank-blogs", "url": "https://blogs.worldbank.org/en/feed", "market": "GLOBAL"},
 ]
 
 
@@ -301,3 +305,102 @@ class USFilingsWorker(Worker):
         self.checkpoint("cursor", {"i": nxt})
         self.checkpoint("last", {"new": new, "dup": dup})
         self.logger.info("us_filings_run", new=new, dup=dup, cursor=nxt)
+
+
+# ---------------------------------------------------------------------------
+# GDELT DOC 2.0 — global news event stream (free, no key, ~15min latency)
+# ---------------------------------------------------------------------------
+
+# Market-level GDELT queries — OR syntax, sourcecountry bias where useful.
+GDELT_QUERIES = [
+    {"name": "gdelt-in-markets", "query": '"Nifty" OR "Sensex" OR "NSE"',
+     "market": "IN", "sourcecountry": "IN"},
+    {"name": "gdelt-us-markets", "query": '"S&P 500" OR "Nasdaq" OR "stock market"',
+     "market": "US", "sourcecountry": "US"},
+    {"name": "gdelt-global-macro", "query": '"Federal Reserve" OR "RBI" OR "inflation"',
+     "market": "GLOBAL", "sourcecountry": ""},
+]
+
+
+def ingest_gdelt(query: str, *, market: str, feed: str = "gdelt",
+                 maxrecords: int = 50, timespan: str = "1d",
+                 sourcecountry: str = "") -> tuple[int, int]:
+    """Pull GDELT articles → NewsItem rows. Returns (inserted, dupes)."""
+    from apex.connectors import altdata
+
+    res = altdata.gdelt_articles(
+        query, market=market, maxrecords=maxrecords,
+        timespan=timespan, sourcecountry=sourcecountry)
+    if not res.ok:
+        return 0, 0
+    items = [{
+        "title": a.get("title", ""),
+        "link": a.get("url", ""),
+        "description": f"{a.get('domain', '')} — "
+                       f"{a.get('title', '')}",
+        # GDELT seendate is 'YYYYMMDDTHHMMSSZ' UTC
+        "published": _parse_date(_gdelt_ts(a.get("seendate", ""))),
+    } for a in (res.data or [])]
+    return ingest_items(items, feed=feed, market=market,
+                        publisher="GDELT")
+
+
+def _gdelt_ts(s: str) -> str:
+    """'20261204T153000Z' → '04/12/2026 15:30:00 UTC' for _parse_date."""
+    s = (s or "").strip()
+    # GDELT format: YYYYMMDDTHHMMSSZ (15 chars)
+    if len(s) >= 15 and s[8] == "T":
+        return (f"{s[6:8]}/{s[4:6]}/{s[0:4]} "
+                f"{s[9:11]}:{s[11:13]}:{s[13:15]} UTC")
+    return s
+
+
+class GDELTWorker(Worker):
+    name = "gdelt_news"
+    description = "GDELT DOC 2.0 global news event stream (IN/US/macro)"
+    schedule = Schedule(kind="interval", seconds=1800)  # 30 min
+
+    def run(self) -> None:
+        total_new = total_dup = 0
+        import time
+        for i, q in enumerate(GDELT_QUERIES):
+            if self.stop_requested:
+                break
+            if i:
+                time.sleep(6)  # GDELT allows ~1 req/5s
+            try:
+                new, dup = ingest_gdelt(
+                    q["query"], market=q["market"], feed=q["name"],
+                    sourcecountry=q.get("sourcecountry", ""))
+                total_new += new
+                total_dup += dup
+                self.logger.info("gdelt_polled", query=q["name"],
+                                 new=new, dup=dup)
+            except Exception as exc:  # noqa: BLE001
+                self.logger.warning("gdelt_failed", query=q["name"],
+                                    error=str(exc)[:200])
+        self.checkpoint("last", {"new": total_new, "dup": total_dup})
+        self.logger.info("gdelt_run_complete", new=total_new, dup=total_dup)
+
+
+def fetch_symbol_news(symbol: str, *, market: str = "US",
+                      days: int = 7) -> list[dict]:
+    """Per-symbol catalyst feed via Google News RSS (free, no key).
+
+    Returns parsed items [{title, link, published}] — usable by the
+    recommender's catalyst section and the local-LLM explainer.
+    """
+    exchange_hint = ".NS" if market.upper() == "IN" else ""
+    from urllib.parse import quote
+    query = f"{symbol}{exchange_hint} stock"
+    url = ("https://news.google.com/rss/search?q="
+           + quote(query)
+           + "&hl=en-US&gl=" + ("IN" if market.upper() == "IN" else "US")
+           + "&ceid=" + ("IN:en" if market.upper() == "IN" else "US:en"))
+    try:
+        r = requests.get(url, headers=UA, timeout=TIMEOUT)
+        r.raise_for_status()
+        return parse_feed(r.text)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("google_news_failed", symbol=symbol, error=str(exc)[:120])
+        return []

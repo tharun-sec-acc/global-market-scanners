@@ -187,6 +187,31 @@ Useful endpoints (all GET unless noted):
 .\.venv\Scripts\python.exe -m apex alphas --advance <id> --to VALIDATING
 # recommend/alpha-search auto-persist: stock_rankings,
 # recommendation_snapshots, ensemble_predictions, alpha_candidates
+
+# UNIFIED DECISION ENGINE — one UP/DOWN/NEUTRAL/ABSTAIN per security
+# per horizon: OOF-stacked calibrated meta + quantile bands + cost bands
+.\.venv\Scripts\python.exe -m apex decide -m US --horizon 20d --limit 40
+.\.venv\Scripts\python.exe -m apex decide -m IN --horizon 60d --limit 30 \
+    --up-p 0.65 --down-p 0.35
+.\.venv\Scripts\python.exe -m apex decide -m US --horizon 5d --no-persist
+# accountability: score immutable snapshots vs realized forward returns
+.\.venv\Scripts\python.exe -m apex decide-resolve -m US --horizon 20d
+
+# external source catalogue — 119 audited sources w/ status+licence
+.\.venv\Scripts\python.exe -m apex source-status            # summary
+.\.venv\Scripts\python.exe -m apex source-status --probe    # live checks
+.\.venv\Scripts\python.exe -m apex source-status --key sec.companyfacts
+.\.venv\Scripts\python.exe -m apex source-status --key nse.home
+
+# ad-hoc alt-data pulls (all free/no-key, verified live)
+.\.venv\Scripts\python.exe -m apex alt-fetch gdelt "Nifty OR Sensex"
+.\.venv\Scripts\python.exe -m apex alt-fetch worldbank IN
+.\.venv\Scripts\python.exe -m apex alt-fetch imf
+.\.venv\Scripts\python.exe -m apex alt-fetch cftc
+.\.venv\Scripts\python.exe -m apex alt-fetch openalex "asset pricing"
+.\.venv\Scripts\python.exe -m apex alt-fetch secfacts 0000320193
+# key-gated sources report honest needs_key errors (see SOURCE_STATUS.md)
+# worker: python -m apex worker gdelt_news --once  (GDELT → NewsItem)
 ```
 
 ## 3. The screener bridge (secondary project, vendored)

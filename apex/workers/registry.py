@@ -23,7 +23,12 @@ from apex.workers.entities import EntityResolutionWorker
 from apex.workers.evaluate import BacktestEvalWorker
 from apex.workers.health import HealthWorker
 from apex.workers.market_data import IndiaMarketDataWorker, USMarketDataWorker
-from apex.workers.news import IndiaFilingsWorker, RSSWorker, USFilingsWorker
+from apex.workers.news import (
+    GDELTWorker,
+    IndiaFilingsWorker,
+    RSSWorker,
+    USFilingsWorker,
+)
 from apex.workers.ollama_worker import OllamaWorker
 from apex.workers.predictions import PredictionWorker
 from apex.workers.signals import SignalSynthesisWorker
@@ -39,6 +44,7 @@ WORKERS: dict[str, type[Worker]] = {
     "rss_collection": RSSWorker,
     "filings_in": IndiaFilingsWorker,
     "filings_us": USFilingsWorker,
+    "gdelt_news": GDELTWorker,
     # 7-8. Browser & documents
     "browser_collection": BrowserWorker,
     "company_documents": DocumentWorker,

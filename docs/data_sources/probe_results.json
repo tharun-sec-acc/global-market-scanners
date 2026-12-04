@@ -1,0 +1,639 @@
+{
+  "summary": {
+    "total": 119,
+    "by_status": {
+      "blocked": 7,
+      "paywall": 5,
+      "probe": 39,
+      "integrated": 26,
+      "manual": 12,
+      "needs_key": 28,
+      "fragile": 2
+    },
+    "by_category": {
+      "india_exchange": 10,
+      "india_regulator": 5,
+      "india_macro": 11,
+      "india_filing": 1,
+      "india_ip": 1,
+      "india_rating": 3,
+      "us_filing": 8,
+      "macro": 15,
+      "us_regulator": 1,
+      "us_macro": 1,
+      "us_exchange": 4,
+      "data_api": 11,
+      "news_api": 7,
+      "alt_data": 4,
+      "research": 5,
+      "entity": 1,
+      "geo": 1,
+      "ml_docs": 24,
+      "docs": 6
+    },
+    "integrated": [
+      "cftc_cot",
+      "crossref",
+      "doc.bs4",
+      "doc.catboost",
+      "doc.chronos",
+      "doc.lightgbm",
+      "doc.pytorch",
+      "doc.sklearn",
+      "doc.statsmodels",
+      "doc.timesfm",
+      "doc.xgboost",
+      "fed_press",
+      "fred",
+      "gdelt",
+      "gdelt_api_doc",
+      "imf",
+      "openalex",
+      "sebi.home",
+      "sec.api_docs",
+      "sec.companyfacts",
+      "sec.edgar_search",
+      "sec.home",
+      "sec.rss",
+      "sec.submissions_api",
+      "sec.ticker_map",
+      "worldbank"
+    ],
+    "generated": "static catalogue \u2014 run `apex source-status --probe` for live checks"
+  },
+  "results": {
+    "nse.home": {
+      "ok": false,
+      "status": "blocked",
+      "http": null,
+      "error": "HTTPSConnectionPool(host='www.nseindia.com', port=443): Read timed out. (read timeout=10)"
+    },
+    "nse.data_vending": {
+      "skipped": "paywall"
+    },
+    "nse.historical": {
+      "ok": false,
+      "status": "blocked",
+      "http": null,
+      "error": "HTTPSConnectionPool(host='www.nseindia.com', port=443): Read timed out. (read timeout=10)"
+    },
+    "nse.filings": {
+      "ok": false,
+      "status": "blocked",
+      "http": null,
+      "error": "HTTPSConnectionPool(host='www.nseindia.com', port=443): Read timed out. (read timeout=10)"
+    },
+    "nse.derivatives": {
+      "ok": false,
+      "status": "blocked",
+      "http": null,
+      "error": "HTTPSConnectionPool(host='www.nseindia.com', port=443): Read timed out. (read timeout=10)"
+    },
+    "niftyindices": {
+      "ok": false,
+      "status": "probe",
+      "http": null,
+      "error": "HTTPSConnectionPool(host='www.niftyindices.com', port=443): Read timed out. (read timeout=10)"
+    },
+    "bse.home": {
+      "ok": false,
+      "status": "blocked",
+      "http": 403,
+      "error": "HTTP 403"
+    },
+    "bse.marketdata": {
+      "ok": true,
+      "status": "blocked",
+      "http": 200,
+      "error": null
+    },
+    "bse.corporate": {
+      "ok": false,
+      "status": "blocked",
+      "http": 403,
+      "error": "HTTP 403"
+    },
+    "bseindices": {
+      "ok": false,
+      "status": "probe",
+      "http": 403,
+      "error": "HTTP 403"
+    },
+    "sebi.home": {
+      "ok": true,
+      "status": "integrated",
+      "http": 200,
+      "error": null
+    },
+    "sebi.filings": {
+      "ok": false,
+      "status": "probe",
+      "http": null,
+      "error": "HTTPSConnectionPool(host='www.sebi.gov_in', port=443): Max retries exceeded with url: /curation/corporate_filings.html (Caused by NameResolutionError(\"HTTPSConnection(host='www.sebi.gov_in', port=443)"
+    },
+    "investor.sebi": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "rbi.home": {
+      "ok": false,
+      "status": "probe",
+      "http": null,
+      "error": "HTTPSConnectionPool(host='www.rbi.org.in', port=443): Read timed out. (read timeout=10)"
+    },
+    "rbi.dbie": {
+      "skipped": "manual"
+    },
+    "mospi": {
+      "skipped": "manual"
+    },
+    "mca": {
+      "skipped": "manual"
+    },
+    "datagovin": {
+      "skipped": "needs_key"
+    },
+    "pib": {
+      "ok": false,
+      "status": "probe",
+      "http": 403,
+      "error": "HTTP 403"
+    },
+    "finmin": {
+      "skipped": "manual"
+    },
+    "dgft": {
+      "skipped": "manual"
+    },
+    "ceail": {
+      "skipped": "manual"
+    },
+    "powermin": {
+      "skipped": "manual"
+    },
+    "heavyindustries": {
+      "skipped": "manual"
+    },
+    "morth": {
+      "skipped": "manual"
+    },
+    "ipindia": {
+      "skipped": "manual"
+    },
+    "cci": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "ibbi": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "icra": {
+      "skipped": "paywall"
+    },
+    "crisil": {
+      "skipped": "paywall"
+    },
+    "careratings": {
+      "skipped": "paywall"
+    },
+    "sec.home": {
+      "ok": true,
+      "status": "integrated",
+      "http": 200,
+      "error": null
+    },
+    "sec.edgar_search": {
+      "ok": true,
+      "status": "integrated",
+      "http": 200,
+      "error": null
+    },
+    "sec.api_docs": {
+      "ok": true,
+      "status": "integrated",
+      "http": 200,
+      "error": null
+    },
+    "sec.submissions_api": {
+      "ok": true,
+      "status": "integrated",
+      "http": 200,
+      "error": null
+    },
+    "sec.companyfacts": {
+      "ok": true,
+      "status": "integrated",
+      "http": 200,
+      "error": null
+    },
+    "sec.ticker_map": {
+      "ok": true,
+      "status": "integrated",
+      "http": 200,
+      "error": null
+    },
+    "sec.rss": {
+      "ok": true,
+      "status": "integrated",
+      "http": 200,
+      "error": null
+    },
+    "sec.bulk": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "fred": {
+      "ok": true,
+      "status": "integrated",
+      "http": 200,
+      "error": null
+    },
+    "alfred": {
+      "skipped": "needs_key"
+    },
+    "bls": {
+      "skipped": "needs_key"
+    },
+    "bea": {
+      "skipped": "needs_key"
+    },
+    "treasury_fiscaldata": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "eia": {
+      "skipped": "needs_key"
+    },
+    "census": {
+      "skipped": "needs_key"
+    },
+    "fed": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "fed_press": {
+      "ok": true,
+      "status": "integrated",
+      "http": 200,
+      "error": null
+    },
+    "cftc_cot": {
+      "ok": true,
+      "status": "integrated",
+      "http": 200,
+      "error": null
+    },
+    "cftc_socrata": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "finra": {
+      "skipped": "needs_key"
+    },
+    "usaspending": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "nasdaq.com": {
+      "ok": false,
+      "status": "probe",
+      "http": null,
+      "error": "HTTPSConnectionPool(host='www.nasdaq.com', port=443): Read timed out. (read timeout=10)"
+    },
+    "nasdaq_data": {
+      "skipped": "needs_key"
+    },
+    "nyse": {
+      "skipped": "paywall"
+    },
+    "cboe": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "theocc": {
+      "skipped": "manual"
+    },
+    "alphavantage": {
+      "skipped": "needs_key"
+    },
+    "fmp": {
+      "skipped": "needs_key"
+    },
+    "polygon": {
+      "skipped": "needs_key"
+    },
+    "twelvedata": {
+      "skipped": "needs_key"
+    },
+    "eodhd": {
+      "skipped": "needs_key"
+    },
+    "tiingo": {
+      "skipped": "needs_key"
+    },
+    "intrinio": {
+      "skipped": "needs_key"
+    },
+    "marketstack": {
+      "skipped": "needs_key"
+    },
+    "financialdatasets": {
+      "skipped": "needs_key"
+    },
+    "openbb": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "gdelt": {
+      "ok": true,
+      "status": "integrated",
+      "http": 200,
+      "error": null
+    },
+    "gdelt_api_doc": {
+      "ok": true,
+      "status": "integrated",
+      "http": 200,
+      "error": null
+    },
+    "alphavantage_news": {
+      "skipped": "needs_key"
+    },
+    "fmp_news": {
+      "skipped": "needs_key"
+    },
+    "newsapi": {
+      "skipped": "needs_key"
+    },
+    "guardian": {
+      "skipped": "needs_key"
+    },
+    "mediacloud": {
+      "skipped": "needs_key"
+    },
+    "google_trends": {
+      "skipped": "fragile"
+    },
+    "reddit": {
+      "skipped": "needs_key"
+    },
+    "stocktwits": {
+      "ok": false,
+      "status": "probe",
+      "http": 404,
+      "error": "HTTP 404"
+    },
+    "github": {
+      "skipped": "needs_key"
+    },
+    "uspto": {
+      "skipped": "needs_key"
+    },
+    "google_patents": {
+      "skipped": "fragile"
+    },
+    "wipo": {
+      "skipped": "manual"
+    },
+    "openalex": {
+      "ok": true,
+      "status": "integrated",
+      "http": 200,
+      "error": null
+    },
+    "crossref": {
+      "ok": true,
+      "status": "integrated",
+      "http": 200,
+      "error": null
+    },
+    "worldbank": {
+      "ok": false,
+      "status": "integrated",
+      "http": 403,
+      "error": "HTTP 403"
+    },
+    "imf": {
+      "ok": true,
+      "status": "integrated",
+      "http": 200,
+      "error": null
+    },
+    "oecd": {
+      "skipped": "needs_key"
+    },
+    "un_comtrade": {
+      "skipped": "needs_key"
+    },
+    "opencorporates": {
+      "skipped": "needs_key"
+    },
+    "openstreetmap": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "doc.statsmodels": {
+      "ok": true,
+      "status": "integrated",
+      "http": 200,
+      "error": null
+    },
+    "doc.arch": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "doc.pymc": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "doc.sklearn": {
+      "ok": true,
+      "status": "integrated",
+      "http": 200,
+      "error": null
+    },
+    "doc.xgboost": {
+      "ok": true,
+      "status": "integrated",
+      "http": 200,
+      "error": null
+    },
+    "doc.lightgbm": {
+      "ok": true,
+      "status": "integrated",
+      "http": 200,
+      "error": null
+    },
+    "doc.catboost": {
+      "ok": true,
+      "status": "integrated",
+      "http": 200,
+      "error": null
+    },
+    "doc.pytorch": {
+      "ok": true,
+      "status": "integrated",
+      "http": 200,
+      "error": null
+    },
+    "doc.ptg": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "doc.neuralforecast": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "doc.darts": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "doc.gluonts": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "doc.chronos": {
+      "ok": true,
+      "status": "integrated",
+      "http": 200,
+      "error": null
+    },
+    "doc.timesfm": {
+      "ok": true,
+      "status": "integrated",
+      "http": 200,
+      "error": null
+    },
+    "doc.uni2ts": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "doc.granite_tsfm": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "doc.lag_llama": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "doc.qlib": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "doc.rdagent": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "doc.finrl": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "doc.vectorbt": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "doc.mlflow": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "doc.optuna": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "doc.shap": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "doc.scrapy": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "doc.playwright": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "doc.bs4": {
+      "ok": false,
+      "status": "integrated",
+      "http": null,
+      "error": "HTTPSConnectionPool(host='www.crummy.com', port=443): Max retries exceeded with url: /software/BeautifulSoup/bs4/doc/ (Caused by SSLError(SSLError(1, '[SSL: SSLV3_ALERT_HANDSHAKE_FAILURE] ssl/tls aler"
+    },
+    "doc.trafilatura": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "doc.pola": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    },
+    "doc.duckdb": {
+      "ok": true,
+      "status": "probe",
+      "http": 200,
+      "error": null
+    }
+  }
+}

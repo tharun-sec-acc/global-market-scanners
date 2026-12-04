@@ -99,7 +99,8 @@ regressed — investigate before adding features.
 ### CLI surface (all tested/live-verified where noted)
 `report screens valuation risk forensics magic pit-panel search size
 stats-run quantile zoo-status zoo-train zoo-compare zoo-registry
-wf-eval ensemble-eval recommend alpha-search zoo-importance backtest
+wf-eval ensemble-eval recommend decide decide-resolve alpha-search
+zoo-importance source-status alt-fetch backtest
 validate portfolio stress pairs options-via-API predict eval regime
 factor-xsec factors anomaly? event-study universe worker workers run
 status api init-db ml-models eval-models llm-bench`
@@ -116,8 +117,12 @@ status api init-db ml-models eval-models llm-bench`
 | Survivorship-free universe, delisted securities, SME (India) | **data source absent** | yfinance doesn't serve delisted history reliably |
 | Financial NLP embeddings / knowledge graph | embedding model decision + relation data | Lexical `search` is the shipped interim |
 | Event-impact features (Task F) | event-study infra exists; per-event-type label builders thin | Needs more event history to be meaningful |
-| Stacking/meta-learner for ensembles | not built | Current ensembles are fixed-weight voting |
-| Learned ensemble weights / per-market model selection | not built | `zoo-compare` ranks but nothing auto-selects per market |
+| ~~Stacking/meta-learner~~ | **DONE** — `apex/ml/meta.py` (OOF stacking, logistic meta, disagreement stats) + `apex/research/decisions.py` unified engine + `direction_predictions`/`direction_evals` tables + `decide`/`decide-resolve` CLI | Meta trains on OOF only; UP/DOWN/NEUTRAL/ABSTAIN per horizon |
+| Learned ensemble weights / per-market model selection | **PARTIAL** — meta-model exists for `decide`; `recommend` still fixed DEFAULT_MODELS | Auto-select per market per task still open |
+| DMA/BMA/regime-aware meta variants | not built | Logistic OOF stack is v1; regime conditioning + DMA/BMA are the honest upgrades |
+| Explanation depth (§D 20-field) | **PARTIAL** — evidence payload has probs/returns/uncertainty/families/regime/freshness/versions; LLM narrative not wired | `apex.ai.ollama` explains verified output only — never invents probs |
+| Ranking views §E | **PARTIAL** — 7 boards in decide payload (upside/downside/outperform/risk-adj/agreement/uncertainty/downside-risk); sector/mcap splits need fundamentals join | Universe = dataset limit, not full exchange |
+| External data programme | **DONE pass 1** — `connectors/altdata.py` + `connectors/sources.py` (119-source audited catalogue, `source-status`/`alt-fetch` CLI); SEC XBRL facts, GDELT, WB, IMF, ECB, CFTC COT, OpenAlex, Crossref live-verified | `docs/data_sources/SOURCE_STATUS.md`; key-gated sources stubbed honestly |
 | Next.js frontend | large project, out of scope so far | Current UI = single HTML dashboard |
 | Sizing→portfolio simulation | budgets compare correctly; no fill simulator | APEX backtester evaluates signals, not positions |
 | India F&O data | data source absent | Options module is US/yfinance only |
@@ -140,7 +145,7 @@ status api init-db ml-models eval-models llm-bench`
 - **Rebuilding `screener/`**: vendored copy is a bridge target; the real
   fixes belong upstream or in `apex/analysis/*` ports (sizing already
   ported).
-- **More tests for their own sake**: 209 is the regression floor; add
+- **More tests for their own sake**: 244 is the regression floor; add
   tests only for new behavior.
 
 ## 5. Priority next steps (recommended order)
@@ -157,9 +162,10 @@ status api init-db ml-models eval-models llm-bench`
 4. **Auto-selection**: use `zoo-compare`/`wf-eval` results to pick the
    best model *per market per task*, persist choice in `model_registry`,
    have `recommend` consume it instead of fixed DEFAULT_MODELS.
-5. **Stacking ensemble**: logistic meta-learner over member OOS
-   predictions (walk-forward generated) — the real upgrade over
-   fixed-weight voting.
+5. ~~Stacking ensemble~~ — **done**: `ml/meta.py` OOF stack +
+   `research/decisions.py` unified engine; next upgrades are
+   regime-aware weighting, DMA/BMA, and wiring `recommend` to consume
+   meta probabilities instead of fixed votes.
 6. **If torch gets installed**: start with MLP + simple LSTM on the
    existing panel (features already causal); every arch must pass
    `wf-eval` before joining ensembles.
