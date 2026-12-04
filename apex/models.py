@@ -1120,6 +1120,40 @@ class OwnershipSnapshot(Base):
     raw: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class PledgeSnapshot(Base):
+    """Promoter share-pledge disclosure for one company & reporting date.
+
+    Source: NSE ``corporate-pledgedata`` (PIT/pledge monitor). ``as_of``
+    is the shareholding-pattern date the pledge figure belongs to —
+    REPORTED data, not intraday. ``pct_of_promoter`` is derived
+    (pledged_shares / promoter_shares); ``pct_of_total`` comes straight
+    from the disclosure.
+    """
+
+    __tablename__ = "pledge_snapshots"
+    __table_args__ = (
+        UniqueConstraint("market", "symbol", "as_of",
+                         name="uq_pledge_key"),
+        Index("ix_pledge_sym", "market", "symbol", "as_of"),
+    )
+
+    pledge_id: Mapped[str] = mapped_column(String(40), primary_key=True,
+                                           default=_uuid)
+    market: Mapped[str] = mapped_column(String(10), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(40), nullable=False)
+    as_of: Mapped[date] = mapped_column(Date, nullable=False)
+    pledged_shares: Mapped[float | None] = mapped_column(Float)
+    collateral_shares: Mapped[float | None] = mapped_column(Float)
+    pct_of_total: Mapped[float | None] = mapped_column(Float)
+    pct_of_promoter: Mapped[float | None] = mapped_column(Float)  # derived
+    promoter_shares: Mapped[float | None] = mapped_column(Float)
+    broadcast_at: Mapped[datetime | None] = mapped_column(DateTime)
+    source: Mapped[str] = mapped_column(String(120), default="")
+    retrieved_at: Mapped[datetime] = mapped_column(DateTime,
+                                                   default=_utcnow)
+    raw: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
 # ---------------------------------------------------------------------------
 # Intelligence orchestrator — investigations & task trail
 # ---------------------------------------------------------------------------

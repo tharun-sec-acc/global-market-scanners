@@ -72,6 +72,21 @@ class OwnershipWorker(Worker):
                                 error=str(exc)[:200])
             stats["shareholding"] = {"error": str(exc)[:200]}
 
+        # 4. insider-trading (PIT Reg-7 XBRL feed) + promoter pledges
+        try:
+            from apex.intelligence import insider as ins
+            stats["insider"] = ins.ingest_insider_filings(days=7,
+                                                           market="IN")
+        except Exception as exc:  # noqa: BLE001
+            self.logger.warning("insider_failed", error=str(exc)[:200])
+            stats["insider"] = {"error": str(exc)[:200]}
+        try:
+            from apex.intelligence import insider as ins
+            stats["pledges"] = ins.ingest_pledge_data(market="IN")
+        except Exception as exc:  # noqa: BLE001
+            self.logger.warning("pledges_failed", error=str(exc)[:200])
+            stats["pledges"] = {"error": str(exc)[:200]}
+
         self.checkpoint("last", stats)
         self.logger.info("ownership_run", **{k: v for k, v in
                                              stats.items()

@@ -237,8 +237,7 @@ def intelligence_transactions(symbol: str, market: str = "IN",
     deal_types = [_ET.BULK_DEAL.value, _ET.BLOCK_DEAL.value,
                   _ET.INSIDER_BUY.value, _ET.INSIDER_SELL.value,
                   _ET.PROMOTER_BUY.value, _ET.PROMOTER_SELL.value,
-                  _ET.SHARE_PLEDGE.value if hasattr(_ET, "SHARE_PLEDGE")
-                  else "share_pledge"]
+                  _ET.SHARE_PLEDGE.value, _ET.PLEDGE_REDUCTION.value]
     with SessionLocal() as s:
         q = (select(Event, EventSecurity)
              .join(EventSecurity, EventSecurity.event_id == Event.event_id)
@@ -261,6 +260,24 @@ def intelligence_transactions(symbol: str, market: str = "IN",
                 "evidence": ev.evidence,
             })
         return out
+
+
+@app.get("/api/intelligence/insider/summary")
+def intelligence_insider_summary(days: int = Query(7, le=90),
+                                 market: str = "IN") -> dict:
+    """Market-wide insider buy/sell + pledge activity digest."""
+    from apex.intelligence.insider import insider_summary
+    return insider_summary(days=days, market=market)
+
+
+@app.get("/api/intelligence/insider/{symbol}")
+def intelligence_insider(symbol: str, market: str = "IN",
+                         days: int = Query(365, le=1825)) -> dict:
+    """Insider-trading & pledge-change events for one symbol."""
+    from apex.intelligence.insider import insider_history, pledge_history
+    return {"symbol": symbol.upper(), "events": insider_history(
+                symbol, days=days, market=market),
+            "pledges": pledge_history(symbol, market=market)}
 
 
 @app.get("/api/intelligence/relationships/{entity_id}")
