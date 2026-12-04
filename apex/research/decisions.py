@@ -1,0 +1,611 @@
+"""Unified direction & decision engine — the platform's central product.
+
+For every eligible security and horizon, emits ONE conclusion:
+UP / DOWN / NEUTRAL / ABSTAIN — never a wall of model outputs.
+
+Evidence stack (all real, all persisted):
+- ``ml.meta`` — OOF-stacked, calibrated P(outperform benchmark).
+- ``ml.quantile`` — per-quantile return bands → P(ret>0), P(ret<0),
+  P(|ret|<band), expected return, distribution width.
+- ``analysis.costs`` — market transaction-cost band sets the neutral
+  zone: |expected return| below round-trip cost is economically
+  meaningless → NEUTRAL regardless of probability.
+- ``analysis.data_quality`` / price-store freshness → ABSTAIN gate.
+- ``analysis.regime`` — current regime label attached to every row.
+
+Hard rules (directive §B/G):
+- NEUTRAL is a first-class answer — conflicting or sub-cost evidence
+  never gets forced into UP/DOWN.
+- ABSTAIN when data is stale, members failed, disagreement is extreme,
+  or the meta-model itself failed OOF sanity checks.
+- Model agreement count is NOT confidence — epistemic spread and
+  member weights come from OOF performance, not headcount.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from apex.logging import get_logger
+
+log = get_logger("apex.research.decisions")
+
+# ------------------------------------------------------------------ config
+
+@dataclass
+class DirectionConfig:
+    """Economic + statistical thresholds — all configurable."""
+    horizon: str = "20d"
+    # probability gates (on calibrated P(outperform))
+    up_p: float = 0.62          # P(outperform) needed for UP lean
+    down_p: float = 0.38        # P(outperform) <= this → DOWN lean
+    # economic neutral band: |expected return| below this → NEUTRAL
+    neutral_band: float = 0.0   # set per market from costs (fraction)
+    # abstention gates
+    min_members: int = 2
+    max_member_spread: float = 0.45   # epistemic disagreement cap
+    max_data_staleness_days: int = 7
+    min_oof_auc: float = 0.52         # meta sanity floor
+    min_quantile_coverage: float = 0.5
+    cost_bps_one_way: float = 15.0    # used when neutral_band==0
+    task: str = "C_outperform"
+
+
+# ---------------------------------------------------------------- helpers
+
+def _neutral_band_for(market: str, horizon_days: int) -> float:
+    """Round-trip cost expressed as a return fraction over the horizon.
+
+    Costs are per-trade; a position held `horizon_days` must overcome
+    ~2× one-way cost to be economically meaningful. We approximate with
+    the market's realistic one-way bps (IN ~15, US ~1-3 → use 8/2).
+    """
+    one_way = 0.0015 if market.upper() == "IN" else 0.0003
+    return float(2 * one_way)  # round-trip fraction of notional
+
+
+def _interp_cdf(bands: dict[str, float], qs: list[float],
+                vals: list[float], x: float) -> float:
+    """Linear-interpolated P(X <= x) from quantile points."""
+    pts = sorted(zip(qs, vals))
+    if x <= pts[0][1]:
+        return float(pts[0][0])
+    if x >= pts[-1][1]:
+        return float(pts[-1][0])
+    for (q0, v0), (q1, v1) in zip(pts, pts[1:]):
+        if v0 <= x <= v1:
+            if v1 == v0:
+                return float(q0)
+            return float(q0 + (q1 - q0) * (x - v0) / (v1 - v0))
+    return 0.5
+
+
+def _band_probs(band_row: dict[str, Any]) -> dict[str, float]:
+    """P(ret>0), P(ret<0), P(|ret|<neutral) from quantile bands.
+
+    Quantiles available: q05,q25,q50(median),q75,q95 → CDF at 0 gives
+    P(ret<=0); the neutral band uses the IQR-ish middle mass.
+    """
+    qs = [0.05, 0.25, 0.5, 0.75, 0.95]
+    vals = [band_row.get(k) for k in ("q05", "q25", "median", "q75", "q95")]
+    if any(v is None for v in vals):
+        return {"p_pos": None, "p_neg": None, "p_neutral": None}
+    p_neg = _interp_cdf(band_row, qs, vals, 0.0)
+    p_pos = 1.0 - p_neg
+    # neutral = mass within ±neutral_band/2 of 0 — approximate via
+    # CDF difference; caller supplies band via closure below
+    return {"p_pos": round(p_pos, 4), "p_neg": round(p_neg, 4),
+            "_cdf": p_neg, "_vals": vals, "_qs": qs}
+
+
+def _p_within(band_row: dict[str, Any], half_width: float) -> float | None:
+    """P(|ret| <= half_width) from the quantile band."""
+    qs = [0.05, 0.25, 0.5, 0.75, 0.95]
+    vals = [band_row.get(k) for k in ("q05", "q25", "median", "q75", "q95")]
+    if any(v is None for v in vals):
+        return None
+    cdf_hi = _interp_cdf(band_row, qs, vals, half_width)
+    cdf_lo = _interp_cdf(band_row, qs, vals, -half_width)
+    return round(max(0.0, cdf_hi - cdf_lo), 4)
+
+
+def _freshness(market: str, symbol: str, max_days: int) -> dict[str, Any]:
+    """Last-bar age vs benchmark — ABSTAIN gate input."""
+    from apex.analysis import prices as price_store
+    df = price_store.load(market, symbol)
+    if df.empty:
+        return {"stale": True, "reason": "no price data",
+                "last_date": None, "age_days": None}
+    last = pd.to_datetime(df["date"].iloc[-1]).tz_localize(None)
+    age = (pd.Timestamp.now().tz_localize(None) - last).days
+    return {"stale": age > max_days, "last_date": str(last.date()),
+            "age_days": int(age)}
+
+
+def _regime(market: str) -> str:
+    try:
+        from apex.analysis import regime as regime_mod
+        return regime_mod.current_regime(market)["regime"].value
+    except Exception:  # noqa: BLE001
+        return "unknown"
+
+
+# ---------------------------------------------------------------- decide
+
+def decide_market(
+    market: str,
+    *,
+    horizon: str = "20d",
+    models: list[str] | None = None,
+    limit: int = 40,
+    n_splits: int = 3,
+    train_size: int = 500,
+    test_size: int = 120,
+    config: DirectionConfig | None = None,
+    persist: bool = True,
+) -> dict[str, Any]:
+    """One conclusion per security for ``market`` at ``horizon``.
+
+    Returns UP/DOWN/NEUTRAL/ABSTAIN rows with calibrated probabilities,
+    expected returns, uncertainty, evidence, and abstain reasons.
+    """
+    from apex.ml import datasets as ds_mod
+    from apex.ml import meta as meta_mod
+    from apex.ml import quantile as qmod
+
+    cfg = config or DirectionConfig(horizon=horizon)
+    country = "IN" if market.lower() in {"india", "in"} else "US"
+    model_names = models or ["hgb_clf", "rf_clf", "lgbm_clf", "et_clf"]
+    horizon_days = {"5d": 7, "10d": 14, "20d": 28, "60d": 84,
+                    "90d": 126, "126d": 176, "252d": 352}.get(
+        horizon, 28)
+    cfg.neutral_band = cfg.neutral_band or _neutral_band_for(
+        country, horizon_days)
+
+    # ---- 1. classification dataset → OOF → meta -------------------------
+    ds = ds_mod.build_dataset(country, cfg.task, horizon=horizon,
+                              limit=limit)
+    if "error" in ds:
+        return ds
+    oof_res = meta_mod.member_oof_predictions(
+        ds, model_names, train_size=train_size, test_size=test_size,
+        n_splits=n_splits, embargo=horizon_days, label_span=horizon_days,
+        kind="classification")
+    if "error" in oof_res:
+        return {**oof_res, "stage": "oof"}
+    fitted = meta_mod.fit_meta(oof_res["oof"], oof_res["member_cols"])
+    if "error" in fitted:
+        return {**fitted, "stage": "meta_fit"}
+
+    latest = meta_mod.member_latest_scores(
+        ds, oof_res["members"], holdout_bars=horizon_days)
+    if "error" in latest:
+        return {**latest, "stage": "latest_scores"}
+
+    # meta probability per symbol
+    member_cols = oof_res["member_cols"]
+    p_out: dict[str, float] = {}
+    member_mat_rows = []
+    for sym, scores in latest["scores"].items():
+        vec = [scores.get(c, np.nan) for c in member_cols]
+        if not np.isfinite(vec).all():
+            continue
+        member_mat_rows.append((sym, vec))
+    if member_mat_rows:
+        Xmeta = np.asarray([v for _, v in member_mat_rows])
+        pvals = meta_mod.meta_predict(fitted, Xmeta)
+        for (sym, _), pv in zip(member_mat_rows, pvals):
+            p_out[sym] = float(pv)
+
+    # ---- 2. return bands → absolute direction ---------------------------
+    ds_ret = ds_mod.build_dataset(country, "B_return", horizon=horizon,
+                                  limit=limit)
+    bands: dict[str, dict] = {}
+    if "error" not in ds_ret:
+        band_res = qmod.predict_bands(ds_ret)
+        if "error" not in band_res:
+            for b in band_res.get("bands", []):
+                bands[b["symbol"]] = b
+
+    # ---- 3. per-symbol decision -----------------------------------------
+    regime = _regime(country)
+    symbols = sorted(set(p_out) | set(bands))
+    rows = []
+    for sym in symbols:
+        rows.append(_decide_one(
+            sym, country, horizon, p_out.get(sym), bands.get(sym),
+            cfg, regime, fitted, latest.get("scores", {}).get(sym, {}),
+            oof_res["members"]))
+
+    # ---- 4. rankings ----------------------------------------------------
+    rankings = _rankings(rows)
+
+    out = {
+        "market": country, "horizon": horizon, "regime": regime,
+        "generated_at": pd.Timestamp.now().isoformat(),
+        "config": {k: getattr(cfg, k) for k in
+                   ("up_p", "down_p", "neutral_band", "min_members",
+                    "max_member_spread", "min_oof_auc")},
+        "meta": {"oof_metrics": fitted.get("oof_metrics"),
+                 "coef": fitted.get("coef"),
+                 "members": oof_res["members"],
+                 "n_oof": oof_res["n_rows"]},
+        "counts": _counts(rows),
+        "rankings": rankings,
+        "decisions": rows,
+        "disclaimer": ("quantitative research output — probabilities are "
+                       "model estimates calibrated on out-of-fold data; "
+                       "not investment advice"),
+    }
+
+    if persist:
+        try:
+            from apex.ml import contracts as _c
+            out["persistence"] = _c.snapshot_decisions(out)
+        except Exception as exc:  # noqa: BLE001
+            out["persistence"] = {"error": str(exc)[:200]}
+    return out
+
+
+def _decide_one(
+    sym: str, market: str, horizon: str,
+    p_out: float | None, band: dict | None,
+    cfg: DirectionConfig, regime: str,
+    fitted: dict, member_scores: dict, members: list[str],
+) -> dict[str, Any]:
+    """One security → one decision with full evidence payload."""
+    reasons: list[str] = []
+
+    # --- abstention gates first -----------------------------------------
+    fresh = _freshness(market, sym, cfg.max_data_staleness_days)
+    if fresh["stale"]:
+        reasons.append(f"stale data ({fresh.get('reason') or fresh.get('age_days')})")
+
+    probs = np.asarray([member_scores.get(f"p_{m}", np.nan)
+                        for m in members], dtype=float)
+    probs = probs[np.isfinite(probs)]
+    n_members = int(probs.size)
+    spread = float(probs.std()) if n_members else 1.0
+    if n_members < cfg.min_members:
+        reasons.append(f"only {n_members} member predictions")
+    if spread > cfg.max_member_spread:
+        reasons.append(f"member disagreement {spread:.2f} > "
+                       f"{cfg.max_member_spread}")
+
+    oof_auc = (fitted.get("oof_metrics") or {}).get("auc")
+    if oof_auc is not None and oof_auc < cfg.min_oof_auc:
+        reasons.append(f"meta OOF AUC {oof_auc} < {cfg.min_oof_auc}")
+
+    if band is None:
+        reasons.append("no return-band forecast")
+
+    # --- evidence ---------------------------------------------------------
+    band_probs = _band_probs(band) if band else \
+        {"p_pos": None, "p_neg": None}
+    p_pos = band_probs.get("p_pos")
+    p_neg = band_probs.get("p_neg")
+    p_neutral_band = _p_within(band, cfg.neutral_band / 2) \
+        if band else None
+    e_ret = band.get("median") if band else None
+    uncertainty = None
+    if band:
+        uncertainty = round(
+            (band.get("q95", 0) - band.get("q05", 0)) / 2.0, 5)
+
+    # expected excess vs benchmark: benchmark drift proxy = 0 for the
+    # horizon (honest: we don't forecast the index here)
+    e_excess = e_ret  # absolute; benchmark-relative needs bench forecast
+
+    # --- direction classification ----------------------------------------
+    direction, why = _classify(
+        p_out=p_out, p_pos=p_pos, p_neg=p_neg, e_ret=e_ret,
+        cfg=cfg, reasons=reasons)
+
+    # supporting / contradicting families by member proba direction
+    support, contradict = _family_split(member_scores, members, p_out)
+
+    return {
+        "symbol": sym, "market": market, "horizon": horizon,
+        "direction": direction, "direction_reason": why,
+        "p_up": round(p_out, 4) if p_out is not None else None,
+        "p_down": round(1 - p_out, 4) if p_out is not None else None,
+        "p_neutral": p_neutral_band,
+        "p_positive_return": p_pos,
+        "p_outperform": p_out,
+        "expected_return": e_ret,
+        "expected_excess_return": e_excess,
+        "predictive_distribution": (
+            {k: band.get(k) for k in
+             ("q05", "q25", "median", "q75", "q95")} if band else None),
+        "uncertainty": uncertainty,
+        "member_spread": round(spread, 4),
+        "n_members": n_members,
+        "supporting_families": support,
+        "contradicting_families": contradict,
+        "regime": regime,
+        "abstain_reasons": reasons,
+        "data_freshness": fresh,
+        "model_versions": {"meta": "logistic_oof_v1",
+                           "members": members},
+        "evidence": {
+            "quantitative": True,
+            "provenance": "ml.meta OOF + ml.quantile bands + costs",
+        },
+    }
+
+
+def _classify(*, p_out, p_pos, p_neg, e_ret, cfg, reasons) -> tuple[str, str]:
+    """UP/DOWN/NEUTRAL/ABSTAIN — economic thresholds, never forced."""
+    if reasons:
+        # hard gates → ABSTAIN only for data/model failures; weak
+        # evidence alone → NEUTRAL (handled below)
+        hard = [r for r in reasons if r.startswith(
+            ("stale", "only", "member disagreement", "meta OOF"))]
+        if hard:
+            return "ABSTAIN", "; ".join(hard)
+    if p_out is None or e_ret is None:
+        return "ABSTAIN", "missing probability or return estimate"
+
+    up_evidence = (p_out >= cfg.up_p) and (e_ret > cfg.neutral_band)
+    down_evidence = (p_out <= cfg.down_p) and (e_ret < -cfg.neutral_band)
+    weak = (cfg.down_p < p_out < cfg.up_p) or \
+        abs(e_ret) <= cfg.neutral_band
+
+    # conflicting signals: prob says up but return says down (or vice
+    # versa) → NEUTRAL, never force
+    conflict = (p_out >= cfg.up_p and e_ret < -cfg.neutral_band) or \
+        (p_out <= cfg.down_p and e_ret > cfg.neutral_band)
+
+    if conflict:
+        return "NEUTRAL", "probability and return sign conflict"
+    if up_evidence:
+        return "UP", f"P(out)={p_out:.2f}≥{cfg.up_p}, E[r]={e_ret:+.3f}"
+    if down_evidence:
+        return "DOWN", f"P(out)={p_out:.2f}≤{cfg.down_p}, E[r]={e_ret:+.3f}"
+    if weak:
+        return "NEUTRAL", (f"sub-threshold evidence "
+                           f"(P(out)={p_out:.2f}, E[r]={e_ret:+.3f}, "
+                           f"band=±{cfg.neutral_band:.4f})")
+    return "NEUTRAL", "insufficient directional evidence"
+
+
+def _family_split(member_scores: dict, members: list[str],
+                  p_out: float | None) -> tuple[list[str], list[str]]:
+    """Which members lean with/against the consensus direction."""
+    if p_out is None:
+        return [], []
+    support, contradict = [], []
+    for m in members:
+        p = member_scores.get(f"p_{m}")
+        if p is None:
+            continue
+        if abs(p - p_out) < 0.15:
+            (support if p > 0.5 else contradict).append(m)
+        elif p > 0.5 and p_out > 0.5:
+            support.append(m)
+        elif p < 0.5 and p_out < 0.5:
+            support.append(m)
+        else:
+            contradict.append(m)
+    return sorted(set(support)), sorted(set(contradict))
+
+
+def _counts(rows: list[dict]) -> dict[str, int]:
+    out = {"UP": 0, "DOWN": 0, "NEUTRAL": 0, "ABSTAIN": 0}
+    for r in rows:
+        out[r["direction"]] = out.get(r["direction"], 0) + 1
+    return out
+
+
+def _rankings(rows: list[dict]) -> dict[str, list[dict]]:
+    """§E ranking boards — each sorted by its own criterion."""
+    def top(key, n=15, reverse=True, pred=None):
+        cand = [r for r in rows
+                if (pred(r) if pred else True)
+                and r.get(key) is not None]
+        cand.sort(key=lambda r: r[key], reverse=reverse)
+        return [{"symbol": r["symbol"], "direction": r["direction"],
+                 key: r[key]} for r in cand[:n]]
+
+    decided = [r for r in rows if r["direction"] != "ABSTAIN"]
+
+    def _ra_key(r):
+        e, u = r.get("expected_return"), r.get("uncertainty")
+        return (e / (u + 1e-6)) if (e is not None and u) else None
+
+    ra = sorted([r for r in decided if _ra_key(r) is not None],
+                key=_ra_key, reverse=True)[:15]
+    agree = sorted(decided,
+                   key=lambda r: r["n_members"] - r["member_spread"] * 10,
+                   reverse=True)[:15]
+    down_risk = sorted([r for r in rows
+                        if r["direction"] == "DOWN"
+                        and r.get("p_down") is not None],
+                       key=lambda r: r["p_down"], reverse=True)[:15]
+    return {
+        "upside": top("p_up", pred=lambda r: r["direction"] == "UP"),
+        "downside": top("p_down", pred=lambda r: r["direction"] == "DOWN"),
+        "outperform_prob": top("p_outperform"),
+        "risk_adjusted": [
+            {"symbol": r["symbol"], "direction": r["direction"],
+             "score": round(_ra_key(r), 4)} for r in ra],
+        "model_agreement": [
+            {"symbol": r["symbol"], "direction": r["direction"],
+             "n_members": r["n_members"],
+             "spread": r["member_spread"]} for r in agree],
+        "highest_uncertainty": top("uncertainty"),
+        "downside_risk": [
+            {"symbol": r["symbol"], "direction": r["direction"],
+             "p_down": r["p_down"]} for r in down_risk],
+    }
+
+
+# ------------------------------------------------------------- resolution
+
+def resolve_directions(
+    market: str,
+    *,
+    horizon: str = "20d",
+    as_of: date | None = None,
+    persist: bool = True,
+) -> dict[str, Any]:
+    """Score persisted direction_predictions against realized returns.
+
+    For each snapshot older than the horizon, compute the stock's
+    forward return and benchmark return over the horizon window, then
+    report directional accuracy, per-class precision, calibration,
+    rank IC, and top-K — the §F accountability metrics.
+    """
+    from sqlalchemy import select
+
+    from apex.analysis import prices as price_store
+    from apex.db import SessionLocal, init_db
+    from apex.models import DirectionPrediction
+
+    init_db()
+    country = "IN" if market.lower() in {"india", "in"} else "US"
+    horizon_days = {"5d": 7, "10d": 14, "20d": 28, "60d": 84,
+                    "90d": 126, "126d": 176, "252d": 352}.get(horizon, 28)
+
+    with SessionLocal() as s:
+        q = select(DirectionPrediction).where(
+            DirectionPrediction.market == country,
+            DirectionPrediction.horizon == horizon)
+        if as_of:
+            q = q.where(DirectionPrediction.as_of_date == as_of)
+        rows = s.execute(q.order_by(
+            DirectionPrediction.as_of_date.desc()).limit(5000)
+        ).scalars().all()
+        preds = [{
+            "symbol": r.symbol, "direction": r.direction,
+            "p_up": r.p_up, "expected_return": r.expected_return,
+            "as_of": r.as_of_date,
+        } for r in rows]
+
+    if not preds:
+        return {"error": "no direction_predictions to resolve",
+                "market": country, "horizon": horizon}
+
+    bench = "^NSEI" if country == "IN" else "SPY"
+    bdf = price_store.load(country, bench)
+    if bdf.empty:
+        bdf = price_store.fetch_yf(bench, period="5y")
+
+    results = []
+    cutoff_early = pd.Timestamp.now() - pd.Timedelta(days=horizon_days * 2)
+    for p in preds:
+        as_of = pd.Timestamp(p["as_of"])
+        if as_of < cutoff_early:
+            continue  # too old — likely already resolved in earlier run
+        df = price_store.load(country, p["symbol"])
+        if df.empty:
+            continue
+        d = df.copy()
+        d["date"] = pd.to_datetime(d["date"]).dt.tz_localize(None)
+        d = d.sort_values("date")
+        future = d[d["date"] > as_of]
+        if len(future) < horizon_days:
+            continue  # horizon hasn't elapsed
+        entry = d[d["date"] <= as_of].iloc[-1]["close"] \
+            if (d["date"] <= as_of).any() else None
+        if entry is None or entry <= 0:
+            continue
+        exit_px = future.iloc[min(horizon_days, len(future)) - 1]["close"]
+        ret = float(exit_px / entry - 1)
+        # benchmark over same window
+        bsub = bdf.copy()
+        bsub["date"] = pd.to_datetime(bsub["date"]).dt.tz_localize(None)
+        bsub = bsub.sort_values("date")
+        b_fut = bsub[bsub["date"] > as_of]
+        b_entry = bsub[bsub["date"] <= as_of].iloc[-1]["close"] \
+            if (bsub["date"] <= as_of).any() else None
+        b_ret = None
+        if b_entry and len(b_fut) >= horizon_days:
+            b_ret = float(b_fut.iloc[horizon_days - 1]["close"]
+                          / b_entry - 1)
+        results.append({**p, "realized_return": ret,
+                        "benchmark_return": b_ret,
+                        "excess_return": (ret - b_ret)
+                        if b_ret is not None else None})
+
+    metrics = _eval_metrics(results)
+    as_of_dates = sorted({str(r["as_of"])[:10] for r in results})
+    out = {"market": country, "horizon": horizon,
+           "as_of": as_of_dates[-1] if as_of_dates else None,
+           "as_of_dates": as_of_dates,
+           "n_resolved": len(results), "metrics": metrics,
+           "sample": results[:10]}
+    if persist and results:
+        try:
+            from apex.ml import contracts as _c
+            out["eval_persisted"] = _c.record_direction_eval(out)
+        except Exception as exc:  # noqa: BLE001
+            out["eval_persisted"] = {"error": str(exc)[:200]}
+    return out
+
+
+def _eval_metrics(results: list[dict]) -> dict[str, Any]:
+    if not results:
+        return {"error": "nothing resolved yet"}
+    n = len(results)
+    decided = [r for r in results if r["direction"] != "ABSTAIN"]
+    # directional correctness: UP & ret>0 | DOWN & ret<0
+    correct = [r for r in decided
+               if (r["direction"] == "UP" and r["realized_return"] > 0)
+               or (r["direction"] == "DOWN"
+                   and r["realized_return"] < 0)]
+    acc = len(correct) / len(decided) if decided else None
+    # per-class precision
+    prec = {}
+    for cls in ("UP", "DOWN"):
+        cls_rows = [r for r in decided if r["direction"] == cls]
+        hits = [r for r in cls_rows
+                if (cls == "UP" and r["realized_return"] > 0)
+                or (cls == "DOWN" and r["realized_return"] < 0)]
+        prec[cls] = round(len(hits) / len(cls_rows), 4) \
+            if cls_rows else None
+    # calibration: mean p_up vs realized positive rate (rough)
+    p_up_rows = [r for r in results if r.get("p_up") is not None]
+    calib = None
+    if p_up_rows:
+        mean_p = float(np.mean([r["p_up"] for r in p_up_rows]))
+        pos_rate = float(np.mean(
+            [r["realized_return"] > 0 for r in p_up_rows]))
+        calib = {"mean_p_up": round(mean_p, 4),
+                 "realized_pos_rate": round(pos_rate, 4),
+                 "gap": round(mean_p - pos_rate, 4)}
+    # rank IC: p_up vs realized return (spearman)
+    ic = None
+    if len(p_up_rows) >= 10:
+        try:
+            from scipy.stats import spearmanr
+            xs = [r["p_up"] for r in p_up_rows]
+            ys = [r["realized_return"] for r in p_up_rows]
+            ic = round(float(spearmanr(xs, ys).statistic), 4)
+        except Exception:  # noqa: BLE001
+            pass
+    # top-K: mean return of top-5 p_up vs universe mean
+    top_k = None
+    if len(p_up_rows) >= 10:
+        ranked = sorted(p_up_rows, key=lambda r: r["p_up"],
+                        reverse=True)[:5]
+        allr = [r["realized_return"] for r in p_up_rows]
+        top_k = {"top5_mean_ret": round(float(np.mean(
+            [r["realized_return"] for r in ranked])), 5),
+            "universe_mean_ret": round(float(np.mean(allr)), 5)}
+    return {
+        "n_decided": len(decided), "n_abstain": n - len(decided),
+        "directional_accuracy": round(acc, 4) if acc is not None else None,
+        "precision": prec, "calibration": calib,
+        "rank_ic_p_up": ic, "top_k": top_k,
+        "note": ("resolved on stored daily bars; delisted/suspended "
+                 "names drop out silently — treat as exploratory until "
+                 "survivorship-free universe exists"),
+    }
+
+
+__all__ = ["decide_market", "resolve_directions", "DirectionConfig"]

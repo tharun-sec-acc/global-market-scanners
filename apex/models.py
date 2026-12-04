@@ -981,3 +981,73 @@ class EnsemblePrediction(Base):
     proba: Mapped[float | None] = mapped_column(Float)
     rule: Mapped[str] = mapped_column(String(40), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+
+class DirectionPrediction(Base):
+    """Immutable unified decision snapshot — one row per
+    (as_of_date, market, symbol, horizon).
+
+    This is the §F accountability substrate: every UP/DOWN/NEUTRAL/
+    ABSTAIN conclusion with its calibrated probabilities, expected
+    returns, uncertainty, evidence and abstain reasons is frozen here
+    so ``resolve_directions`` can later answer "what did we predict,
+    why, and what happened". Rows are never updated — only appended.
+    """
+
+    __tablename__ = "direction_predictions"
+    __table_args__ = (
+        UniqueConstraint("as_of_date", "market", "symbol", "horizon",
+                         name="uq_dirpred_key"),
+        Index("ix_dirpred", "market", "as_of_date", "direction"),
+    )
+
+    pred_id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_uuid)
+    as_of_date: Mapped[date] = mapped_column(Date, nullable=False)
+    market: Mapped[str] = mapped_column(String(10), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(40), nullable=False)
+    security_id: Mapped[str | None] = mapped_column(
+        ForeignKey("securities.security_id"))
+    horizon: Mapped[str] = mapped_column(String(20), nullable=False)
+    direction: Mapped[str] = mapped_column(String(10), nullable=False)
+    # UP | DOWN | NEUTRAL | ABSTAIN
+    direction_reason: Mapped[str] = mapped_column(String(300), default="")
+    p_up: Mapped[float | None] = mapped_column(Float)
+    p_down: Mapped[float | None] = mapped_column(Float)
+    p_neutral: Mapped[float | None] = mapped_column(Float)
+    p_outperform: Mapped[float | None] = mapped_column(Float)
+    expected_return: Mapped[float | None] = mapped_column(Float)
+    expected_excess_return: Mapped[float | None] = mapped_column(Float)
+    uncertainty: Mapped[float | None] = mapped_column(Float)
+    member_spread: Mapped[float | None] = mapped_column(Float)
+    n_members: Mapped[int] = mapped_column(Integer, default=0)
+    regime: Mapped[str] = mapped_column(String(40), default="")
+    supporting_families: Mapped[list] = mapped_column(JSON, default=list)
+    contradicting_families: Mapped[list] = mapped_column(JSON, default=list)
+    abstain_reasons: Mapped[list] = mapped_column(JSON, default=list)
+    evidence: Mapped[dict] = mapped_column(JSON, default=dict)
+    meta_coef: Mapped[dict] = mapped_column(JSON, default=dict)
+    model_versions: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+
+class DirectionEval(Base):
+    """Resolved accountability metrics for one decide run.
+
+    One row per (as_of_date, market, horizon) resolution — directional
+    accuracy, per-class precision, calibration gap, rank IC, top-K.
+    """
+
+    __tablename__ = "direction_evals"
+    __table_args__ = (
+        UniqueConstraint("as_of_date", "market", "horizon",
+                         name="uq_direval_key"),
+    )
+
+    eval_id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_uuid)
+    as_of_date: Mapped[date] = mapped_column(Date, nullable=False)
+    market: Mapped[str] = mapped_column(String(10), nullable=False)
+    horizon: Mapped[str] = mapped_column(String(20), nullable=False)
+    n_predictions: Mapped[int] = mapped_column(Integer, default=0)
+    n_resolved: Mapped[int] = mapped_column(Integer, default=0)
+    metrics: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)

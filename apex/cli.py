@@ -1256,6 +1256,159 @@ def quantile_cmd(market: str, horizon: str, symbol: str, limit: int,
     click.echo(json.dumps(out, indent=2, default=str))
 
 
+@cli.command("decide")
+@click.option("-m", "--market", default="US")
+@click.option("--horizon", default="20d",
+              help="5d|10d|20d|60d|90d|126d|252d")
+@click.option("--models", default="",
+              help="Comma-separated member models (default: GBM/RF/LGBM/ET)")
+@click.option("--limit", type=int, default=40)
+@click.option("--n-splits", type=int, default=3)
+@click.option("--train-size", type=int, default=500)
+@click.option("--test-size", type=int, default=120)
+@click.option("--up-p", type=float, default=None,
+              help="Calibrated P(outperform) gate for UP")
+@click.option("--down-p", type=float, default=None,
+              help="P(outperform) <= this leans DOWN")
+@click.option("--no-persist", is_flag=True)
+def decide_cmd(market: str, horizon: str, models: str, limit: int,
+               n_splits: int, train_size: int, test_size: int,
+               up_p: float, down_p: float, no_persist: bool) -> None:
+    """Unified UP/DOWN/NEUTRAL/ABSTAIN decision per security+ horizon.
+
+    The central product: OOF-stacked calibrated probabilities +
+    quantile return bands + economic thresholds → one conclusion per
+    security, persisted immutably for accountability.
+    """
+    import json
+
+    from apex.research import decisions
+
+    cfg = decisions.DirectionConfig(horizon=horizon)
+    if up_p is not None:
+        cfg.up_p = up_p
+    if down_p is not None:
+        cfg.down_p = down_p
+    names = [m.strip() for m in models.split(",") if m.strip()] or None
+    out = decisions.decide_market(
+        market, horizon=horizon, models=names, limit=limit,
+        n_splits=n_splits, train_size=train_size, test_size=test_size,
+        config=cfg, persist=not no_persist)
+    click.echo(json.dumps(out, indent=2, default=str))
+
+
+@cli.command("decide-resolve")
+@click.option("-m", "--market", default="US")
+@click.option("--horizon", default="20d")
+@click.option("--as-of", default="", help="YYYY-MM-DD snapshot date")
+@click.option("--no-persist", is_flag=True)
+def decide_resolve_cmd(market: str, horizon: str, as_of: str,
+                       no_persist: bool) -> None:
+    """Score persisted direction_predictions vs realized returns."""
+    import json
+    from datetime import date as _date
+
+    from apex.research import decisions
+
+    as_of_d = None
+    if as_of:
+        try:
+            as_of_d = _date.fromisoformat(as_of)
+        except ValueError:
+            click.echo(json.dumps({"error": f"bad --as-of {as_of!r}"}))
+            sys.exit(2)
+    out = decisions.resolve_directions(
+        market, horizon=horizon, as_of=as_of_d, persist=not no_persist)
+    click.echo(json.dumps(out, indent=2, default=str))
+
+
+@cli.command("source-status")
+@click.option("--probe", is_flag=True,
+              help="Live HTTP probe every reachable source (slow)")
+@click.option("--key", default="", help="Probe one source key only")
+def source_status_cmd(probe: bool, key: str) -> None:
+    """External data source catalogue — status, auth, licence, adapter."""
+    import json
+
+    from apex.connectors import sources as src_mod
+
+    if key:
+        out = src_mod.probe_source(key)
+        click.echo(json.dumps(
+            {"source": key, "ok": out.ok, "data": out.data,
+             "error": out.error, "meta": out.meta}, indent=2, default=str))
+        return
+    if probe:
+        results = src_mod.probe_all(timeout=12)
+        summary = src_mod.source_status()
+        ok = sum(1 for v in results.values()
+                 if isinstance(v, dict) and v.get("ok"))
+        fail = sum(1 for v in results.values()
+                   if isinstance(v, dict) and v.get("ok") is False)
+        click.echo(json.dumps(
+            {"summary": summary, "probe_ok": ok, "probe_fail": fail,
+             "results": results}, indent=2, default=str))
+    else:
+        click.echo(json.dumps(src_mod.source_status(), indent=2,
+                              default=str))
+
+
+@cli.command("alt-fetch")
+@click.argument("source")
+@click.argument("query", required=False, default="")
+@click.option("--market", default="", help="US|IN hint for macro fns")
+def alt_fetch_cmd(source: str, query: str, market: str) -> None:
+    """Ad-hoc pull from an integrated alt-data connector.
+
+    Sources: gdelt (query=news terms), worldbank (market=US|IN),
+    imf (query=indicator code), cftc (query=market name),
+    openalex/crossref (query=research terms), secfacts (query=CIK).
+    """
+    import json
+
+    from apex.connectors import altdata, us as us_conn
+
+    s = source.lower()
+    if s == "gdelt":
+        out = altdata.gdelt_articles(query or "stock market",
+                                     market=market)
+    elif s == "worldbank":
+        out = altdata.worldbank_macro(market or query or "US")
+    elif s == "imf":
+        out = altdata.imf_macro_snapshot()
+    elif s == "cftc":
+        out = altdata.cftc_cot_snapshot([query] if query else None)
+    elif s == "openalex":
+        out = altdata.openalex_search(query or "asset pricing")
+    elif s == "crossref":
+        out = altdata.crossref_search(query or "market efficiency")
+    elif s == "secfacts":
+        out = altdata.edgar_company_facts(query or "0000320193")
+    elif s in ("alpha", "tiingo", "eodhd", "twelvedata", "marketstack",
+               "findatasets", "nasdaqdl"):
+        fn = {"alpha": altdata.alphavantage_quote,
+              "tiingo": altdata.tiingo_daily,
+              "eodhd": altdata.eodhd_daily,
+              "twelvedata": altdata.twelvedata_quote,
+              "marketstack": altdata.marketstack_eod,
+              "findatasets": altdata.financialdatasets_fundamentals,
+              "nasdaqdl": altdata.nasdaq_data_link}[s]
+        out = fn(query or "AAPL")
+    else:
+        out = us_conn.edgar_submissions(query or "0000320193") \
+            if s == "secsubs" else None
+        if out is None:
+            click.echo(json.dumps({"error": f"unknown source {source!r}; "
+                                   "see apex source-status"}))
+            sys.exit(2)
+    click.echo(json.dumps(
+        {"ok": out.ok, "source": out.source, "error": out.error,
+         "meta": out.meta,
+         "data": out.data if not isinstance(out.data, (bytes,))
+         else f"<{len(out.data)} bytes>"},
+        indent=2, default=str)[:20000])
+
+
 @cli.command("zoo-importance")
 @click.argument("model")
 @click.option("-m", "--market", default="US")

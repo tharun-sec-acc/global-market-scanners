@@ -442,6 +442,129 @@ def record_ensemble_predictions(pred_rows: list[dict[str, Any]], *,
             s.close()
 
 
+def snapshot_decisions(decision_payload: dict[str, Any], *,
+                       as_of: date | None = None,
+                       session=None) -> dict[str, Any]:
+    """Append immutable DirectionPrediction rows from decide_market().
+
+    Idempotent per (as_of_date, market, symbol, horizon) — a second run
+    on the same day with the same key refreshes mutable fields only via
+    the natural-key check below (insert-if-absent keeps snapshots
+    truly immutable once written).
+    """
+    from apex.models import DirectionPrediction
+
+    decisions = decision_payload.get("decisions") or []
+    if not decisions:
+        return {"error": "no decisions in payload"}
+    day = as_of or date.today()
+    market = decision_payload.get("market", "")
+    horizon = decision_payload.get("horizon", "")
+    meta_coef = (decision_payload.get("meta") or {}).get("coef") or {}
+    members = (decision_payload.get("meta") or {}).get("members") or []
+
+    own = session is None
+    s = session or _session()
+    try:
+        n = 0
+        skipped = 0
+        for d in decisions:
+            exists = s.execute(select(DirectionPrediction).where(
+                DirectionPrediction.as_of_date == day,
+                DirectionPrediction.market == market,
+                DirectionPrediction.symbol == d.get("symbol", ""),
+                DirectionPrediction.horizon == horizon)
+            ).scalar_one_or_none()
+            if exists is not None:
+                skipped += 1
+                continue  # immutable: never overwrite a snapshot
+            row = DirectionPrediction(
+                as_of_date=day, market=market,
+                symbol=d.get("symbol", ""), horizon=horizon,
+                direction=d.get("direction", ""),
+                direction_reason=(d.get("direction_reason") or "")[:300],
+                p_up=d.get("p_up"), p_down=d.get("p_down"),
+                p_neutral=d.get("p_neutral"),
+                p_outperform=d.get("p_outperform"),
+                expected_return=d.get("expected_return"),
+                expected_excess_return=d.get("expected_excess_return"),
+                uncertainty=d.get("uncertainty"),
+                member_spread=d.get("member_spread"),
+                n_members=int(d.get("n_members") or 0),
+                regime=d.get("regime", ""),
+                supporting_families=d.get("supporting_families") or [],
+                contradicting_families=d.get(
+                    "contradicting_families") or [],
+                abstain_reasons=d.get("abstain_reasons") or [],
+                evidence=d.get("evidence") or {},
+                meta_coef=meta_coef,
+                model_versions={
+                    "meta": "logistic_oof_v1",
+                    "members": members})
+            sec_id = _security_id(s, market, d.get("symbol", ""))
+            if sec_id:
+                row.security_id = sec_id
+            s.add(row)
+            n += 1
+        if own:
+            s.commit()
+        return {"snapshotted": n, "skipped_existing": skipped,
+                "as_of": str(day)}
+    except Exception as exc:  # noqa: BLE001
+        if own:
+            s.rollback()
+        return {"error": str(exc)[:200]}
+    finally:
+        if own:
+            s.close()
+
+
+def record_direction_eval(eval_payload: dict[str, Any], *,
+                          session=None) -> dict[str, Any]:
+    """Upsert one DirectionEval row per (as_of, market, horizon)."""
+    from apex.models import DirectionEval
+
+    metrics = eval_payload.get("metrics") or {}
+    if not metrics or "error" in metrics:
+        return {"error": "no metrics in eval payload"}
+    n_res = int(eval_payload.get("n_resolved") or 0)
+    if n_res == 0:
+        return {"skipped": "nothing resolved yet"}
+
+    own = session is None
+    s = session or _session()
+    try:
+        # key on the snapshot date being resolved, not today
+        as_of_raw = eval_payload.get("as_of")
+        try:
+            day = date.fromisoformat(str(as_of_raw)[:10]) \
+                if as_of_raw else date.today()
+        except ValueError:
+            day = date.today()
+        row = s.execute(select(DirectionEval).where(
+            DirectionEval.market == eval_payload.get("market", ""),
+            DirectionEval.horizon == eval_payload.get("horizon", ""),
+            DirectionEval.as_of_date == day)).scalar_one_or_none()
+        if row is None:
+            row = DirectionEval(
+                as_of_date=day, market=eval_payload.get("market", ""),
+                horizon=eval_payload.get("horizon", ""))
+            s.add(row)
+        row.n_predictions = int(eval_payload.get("n_resolved") or 0)
+        row.n_resolved = n_res
+        row.metrics = metrics
+        if own:
+            s.commit()
+        return {"eval_id": row.eval_id, "as_of": str(day)}
+    except Exception as exc:  # noqa: BLE001
+        if own:
+            s.rollback()
+        return {"error": str(exc)[:200]}
+    finally:
+        if own:
+            s.close()
+
+
 def _security_id(session, market: str, symbol: str) -> str | None:
     from apex.models import Security
     country = "IN" if market.upper() == "IN" else "US"
@@ -455,5 +578,6 @@ __all__ = [
     "register_features", "feature_set_version", "FEATURE_SPECS",
     "ALPHA_TRANSITIONS", "record_run", "upsert_alpha", "advance_alpha",
     "snapshot_rankings", "snapshot_recommendation",
-    "record_ensemble_predictions",
+    "record_ensemble_predictions", "snapshot_decisions",
+    "record_direction_eval",
 ]

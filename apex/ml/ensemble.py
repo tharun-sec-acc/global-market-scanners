@@ -245,6 +245,7 @@ def predict_latest(
         "members": names, "rule": rule,
         "kind": kind,
         "top": rows[:50],
+        "rows": rows,
         "caveat": ("scores are model outputs, not recommendations — "
                    "combine with risk/invalidation before acting"),
     }
