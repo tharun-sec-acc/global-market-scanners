@@ -280,6 +280,46 @@ def intelligence_insider(symbol: str, market: str = "IN",
             "pledges": pledge_history(symbol, market=market)}
 
 
+# --- IR / newsroom sources -------------------------------------------------
+
+
+@app.get("/api/intelligence/ir-sources")
+def ir_sources(market: str | None = None,
+               enabled_only: bool = False) -> list[dict]:
+    from apex.intelligence.ir import list_sources
+    return list_sources(market=market, enabled_only=enabled_only)
+
+
+@app.post("/api/intelligence/ir-sources")
+def ir_source_register(payload: dict) -> dict:
+    """Register an IR/newsroom source.
+    body: {symbol, url, market?, kind?: rss|html, name?}"""
+    from apex.intelligence.ir import register_source
+    symbol = (payload.get("symbol") or "").strip()
+    url = (payload.get("url") or "").strip()
+    if not symbol or not url.startswith(("http://", "https://")):
+        raise HTTPException(400, "symbol and http(s) url required")
+    return register_source(
+        symbol, url, market=payload.get("market", "IN"),
+        name=payload.get("name", ""), kind=payload.get("kind", "html"))
+
+
+@app.post("/api/intelligence/ir-sources/{source_id}/toggle")
+def ir_source_toggle(source_id: str, payload: dict) -> dict:
+    from apex.intelligence.ir import set_enabled
+    enabled = bool(payload.get("enabled", True))
+    if not set_enabled(source_id, enabled):
+        raise HTTPException(404, "ir source not found")
+    return {"source_id": source_id, "enabled": enabled}
+
+
+@app.post("/api/intelligence/ir-sources/crawl")
+def ir_sources_crawl(market: str | None = None) -> dict:
+    """Poll all enabled IR sources now (bounded sequential crawl)."""
+    from apex.intelligence.ir import crawl_sources
+    return crawl_sources(market=market)
+
+
 @app.get("/api/intelligence/relationships/{entity_id}")
 def intelligence_relationships(entity_id: str) -> dict:
     """Relationship graph edges for a security or issuer id."""

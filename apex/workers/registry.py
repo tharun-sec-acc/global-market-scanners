@@ -23,6 +23,7 @@ from apex.workers.documents import DocumentWorker
 from apex.workers.entities import EntityResolutionWorker
 from apex.workers.evaluate import BacktestEvalWorker
 from apex.workers.health import HealthWorker
+from apex.workers.ir import IrWorker
 from apex.workers.market_data import IndiaMarketDataWorker, USMarketDataWorker
 from apex.workers.news import (
     GDELTWorker,
@@ -47,6 +48,7 @@ WORKERS: dict[str, type[Worker]] = {
     "filings_in": IndiaFilingsWorker,
     "filings_us": USFilingsWorker,
     "gdelt_news": GDELTWorker,
+    "ir_pages": IrWorker,
     "ownership_in": OwnershipWorker,
     # 7-8. Browser & documents
     "browser_collection": BrowserWorker,

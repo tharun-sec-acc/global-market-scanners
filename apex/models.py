@@ -1154,6 +1154,38 @@ class PledgeSnapshot(Base):
     raw: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class IrSource(Base):
+    """Registered company IR / newsroom / press page to crawl.
+
+    ``kind``: ``rss`` (feed URL parsed by the RSS parser) or ``html``
+    (press-listing page mined for article links). One row per
+    (symbol, url); ``enabled=False`` pauses polling without deleting
+    history.
+    """
+
+    __tablename__ = "ir_sources"
+    __table_args__ = (
+        UniqueConstraint("market", "symbol", "url", name="uq_ir_source"),
+        Index("ix_ir_enabled", "enabled"),
+    )
+
+    source_id: Mapped[str] = mapped_column(String(40), primary_key=True,
+                                           default=_uuid)
+    market: Mapped[str] = mapped_column(String(10), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(40), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), default="")
+    url: Mapped[str] = mapped_column(String(1000), nullable=False)
+    kind: Mapped[str] = mapped_column(String(10), default="html")
+    security_id: Mapped[str | None] = mapped_column(
+        ForeignKey("securities.security_id"))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_polled_at: Mapped[datetime | None] = mapped_column(DateTime)
+    last_status: Mapped[str] = mapped_column(String(40), default="")
+    last_error: Mapped[str] = mapped_column(String(300), default="")
+    n_items_seen: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+
 # ---------------------------------------------------------------------------
 # Intelligence orchestrator — investigations & task trail
 # ---------------------------------------------------------------------------

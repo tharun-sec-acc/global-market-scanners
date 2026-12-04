@@ -44,6 +44,9 @@ FEEDS: list[dict[str, str]] = [
     {"name": "livemint-markets", "url": "https://www.livemint.com/rss/markets", "market": "IN"},
     {"name": "moneycontrol-markets", "url": "https://www.moneycontrol.com/rss/marketupdates.xml", "market": "IN"},
     {"name": "business-standard-markets", "url": "https://www.business-standard.com/rss/markets-106.rss", "market": "IN"},
+    {"name": "businesstoday-markets", "url": "https://www.businesstoday.in/rss/markets-65", "market": "IN"},
+    {"name": "livemint-companies", "url": "https://www.livemint.com/rss/companies", "market": "IN"},
+    {"name": "et-companies", "url": "https://economictimes.indiatimes.com/markets/rssfeeds/1977013401.cms", "market": "IN"},
     # India — exchanges / regulators
     {"name": "nse-announcements", "url": "https://nseindia.com/rss/corporateAnnouncements.xml", "market": "IN"},
     {"name": "sebi-news", "url": "https://www.sebi.gov.in/sebiweb/other/OtherAction.do?doRecognised=yes&intmId=14", "market": "IN"},
@@ -145,7 +148,8 @@ def parse_feed(xml_text: str) -> list[dict[str, Any]]:
 
 
 def ingest_items(items: list[dict[str, Any]], *, feed: str, market: str,
-                 publisher: str = "") -> tuple[int, int]:
+                 publisher: str = "",
+                 tier: SourceTier | None = None) -> tuple[int, int]:
     """Persist new news items; returns (inserted, duplicates)."""
     inserted = dupes = 0
     with SessionLocal() as s:
@@ -163,15 +167,22 @@ def ingest_items(items: list[dict[str, Any]], *, feed: str, market: str,
                 dupes += 1
                 continue
             cls = classify(title, desc)
-            tier = SourceTier.OFFICIAL_DISCLOSURE if market == "IN" and "nse" in feed \
-                else SourceTier.OFFICIAL_DISCLOSURE if "sec" in feed or "edgar" in feed \
-                else SourceTier.ESTABLISHED_MEDIA if any(
-                    k in feed for k in ("reuters", "bloomberg", "livemint",
-                                        "economic-times", "business-standard")) \
-                else SourceTier.OTHER_MEDIA
+            if tier is not None:
+                item_tier = tier
+            else:
+                item_tier = (SourceTier.OFFICIAL_DISCLOSURE
+                             if market == "IN" and "nse" in feed
+                             else SourceTier.OFFICIAL_DISCLOSURE
+                             if "sec" in feed or "edgar" in feed
+                             else SourceTier.ESTABLISHED_MEDIA
+                             if any(k in feed for k in (
+                                 "reuters", "bloomberg", "livemint",
+                                 "economic-times", "business-standard"))
+                             else SourceTier.OTHER_MEDIA)
             # Official disclosures are definitionally market-relevant even
             # when the stub text (e.g. "ACR-PD files 8-K") trips no keyword.
-            if tier == SourceTier.OFFICIAL_DISCLOSURE:
+            if item_tier in (SourceTier.OFFICIAL_DISCLOSURE,
+                             SourceTier.COMPANY_STATEMENT):
                 cls["is_financial_news"] = True
                 if cls.get("event_type") in {None, "other", "not_financial"}:
                     cls["event_type"] = "other"
@@ -182,7 +193,7 @@ def ingest_items(items: list[dict[str, Any]], *, feed: str, market: str,
                 url=link[:1000], title=title[:600], publisher=publisher or feed,
                 feed=feed, published_at=it.get("published"),
                 retrieved_at=_utcnow(), content=desc[:20000],
-                content_hash=chash, source_tier=tier,
+                content_hash=chash, source_tier=item_tier,
                 classification={**cls, "market": market},
                 processed=False,
             )
