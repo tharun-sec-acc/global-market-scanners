@@ -31,6 +31,7 @@ from apex.workers.news import (
     USFilingsWorker,
 )
 from apex.workers.ollama_worker import OllamaWorker
+from apex.workers.ownership import OwnershipWorker
 from apex.workers.predictions import PredictionWorker
 from apex.workers.signals import SignalSynthesisWorker
 from apex.workers.universe import UniverseWorker
@@ -46,6 +47,7 @@ WORKERS: dict[str, type[Worker]] = {
     "filings_in": IndiaFilingsWorker,
     "filings_us": USFilingsWorker,
     "gdelt_news": GDELTWorker,
+    "ownership_in": OwnershipWorker,
     # 7-8. Browser & documents
     "browser_collection": BrowserWorker,
     "company_documents": DocumentWorker,

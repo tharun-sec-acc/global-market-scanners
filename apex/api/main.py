@@ -137,6 +137,191 @@ def events(
         return out
 
 
+# ---------------------------------------------------------------------------
+# Intelligence platform
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/intelligence/summary")
+def intelligence_summary(market: str | None = None,
+                         hours: int = 48,
+                         symbols: str | None = None) -> dict:
+    """'What changed?' — grouped recent verified events."""
+    from apex.intelligence.briefing_intel import intelligence_summary as _sum
+    syms = [x.strip().upper() for x in symbols.split(",") if x.strip()] \
+        if symbols else None
+    return _sum(hours=hours, market=market, symbols=syms)
+
+
+@app.get("/api/intelligence/events")
+def intelligence_events(
+    market: str | None = None,
+    event_type: str | None = None,
+    event_group: str | None = None,
+    min_materiality: float = 0.0,
+    verified_only: bool = False,
+    limit: int = Query(50, le=200),
+) -> list[dict]:
+    """Intelligence feed — events with provenance fields."""
+    with SessionLocal() as s:
+        q = select(Event).order_by(desc(Event.created_at)).limit(limit * 3)
+        rows = s.execute(q).scalars().all()
+        out = []
+        for ev in rows:
+            if ev.materiality < min_materiality:
+                continue
+            if market and ev.country and ev.country != market.upper():
+                continue
+            if event_type and ev.event_type.value != event_type:
+                continue
+            if verified_only and ev.verification not in (
+                    "multi_source", "officially_confirmed"):
+                continue
+            secs = []
+            for es in s.query(EventSecurity).filter_by(
+                    event_id=ev.event_id).all():
+                sec = s.get(Security, es.security_id)
+                if sec:
+                    secs.append({"symbol": sec.symbol,
+                                 "role": es.role})
+            out.append({
+                "event_id": ev.event_id, "type": ev.event_type.value,
+                "headline": ev.headline, "summary": ev.summary[:400],
+                "country": ev.country, "sector": ev.sector,
+                "materiality": ev.materiality,
+                "confidence": ev.confidence, "sentiment": ev.sentiment,
+                "direction": ev.direction,
+                "source_tier": ev.source_tier.value,
+                "verification": ev.verification.value,
+                "published_at": ev.published_at.isoformat()
+                if ev.published_at else None,
+                "event_date": ev.event_date.isoformat()
+                if ev.event_date else None,
+                "securities": secs[:10],
+                "evidence": ev.evidence,
+            })
+            if len(out) >= limit:
+                break
+        return out
+
+
+@app.get("/api/intelligence/ownership/{symbol}")
+def intelligence_ownership(symbol: str, market: str = "IN") -> dict:
+    """Latest shareholding snapshot + QoQ deltas + stored history."""
+    from apex.intelligence.ownership import latest_ownership
+    from apex.models import OwnershipSnapshot
+    with SessionLocal() as s:
+        hist = s.execute(select(OwnershipSnapshot).where(
+            OwnershipSnapshot.symbol == symbol.upper(),
+            OwnershipSnapshot.market == market.upper())
+            .order_by(OwnershipSnapshot.pattern_date.desc())
+            .limit(8)).scalars().all()
+    return {
+        "latest": latest_ownership(symbol, market=market),
+        "history": [{
+            "pattern_date": str(h.pattern_date),
+            "promoter_pct": h.promoter_pct,
+            "promoter_pledged_pct": h.promoter_pledged_pct,
+            "fii_pct": h.fii_pct, "dii_pct": h.dii_pct,
+            "public_pct": h.public_pct, "others_pct": h.others_pct,
+            "source": h.source,
+        } for h in hist],
+    }
+
+
+@app.get("/api/intelligence/transactions/{symbol}")
+def intelligence_transactions(symbol: str, market: str = "IN",
+                             limit: int = Query(50, le=200)) -> list[dict]:
+    """Bulk/block deal + insider events touching a symbol."""
+    from apex.models import EventType as _ET
+    deal_types = [_ET.BULK_DEAL.value, _ET.BLOCK_DEAL.value,
+                  _ET.INSIDER_BUY.value, _ET.INSIDER_SELL.value,
+                  _ET.PROMOTER_BUY.value, _ET.PROMOTER_SELL.value,
+                  _ET.SHARE_PLEDGE.value if hasattr(_ET, "SHARE_PLEDGE")
+                  else "share_pledge"]
+    with SessionLocal() as s:
+        q = (select(Event, EventSecurity)
+             .join(EventSecurity, EventSecurity.event_id == Event.event_id)
+             .join(Security, EventSecurity.security_id == Security.security_id)
+             .where(Security.symbol == symbol.upper(),
+                    Event.event_type.in_(deal_types))
+             .order_by(desc(Event.created_at)).limit(limit))
+        out = []
+        for ev, es in s.execute(q).all():
+            out.append({
+                "event_id": ev.event_id, "type": ev.event_type.value,
+                "headline": ev.headline,
+                "materiality": ev.materiality,
+                "direction": ev.direction,
+                "verification": ev.verification.value,
+                "published_at": ev.published_at.isoformat()
+                if ev.published_at else None,
+                "event_date": ev.event_date.isoformat()
+                if ev.event_date else None,
+                "evidence": ev.evidence,
+            })
+        return out
+
+
+@app.get("/api/intelligence/relationships/{entity_id}")
+def intelligence_relationships(entity_id: str) -> dict:
+    """Relationship graph edges for a security or issuer id."""
+    from apex.models import Issuer
+    with SessionLocal() as s:
+        sec = s.get(Security, entity_id)
+        issuer = s.get(Issuer, entity_id) if sec is None else None
+        cond = []
+        if sec is not None:
+            cond = [(Relationship.from_security_id == sec.security_id) |
+                    (Relationship.to_security_id == sec.security_id)]
+        elif issuer is not None:
+            cond = [(Relationship.from_issuer_id == issuer.issuer_id) |
+                    (Relationship.to_issuer_id == issuer.issuer_id)]
+        else:
+            raise HTTPException(404, "entity not found")
+        rows = s.execute(select(Relationship).where(
+            cond[0]).limit(100)).scalars().all()
+        return {"entity": _ser(sec) if sec else {
+            "issuer_id": issuer.issuer_id,
+            "name": issuer.name if issuer else entity_id},
+            "relationships": [{
+                "rel_id": r.rel_id, "rel_type": r.rel_type,
+                "direction": r.direction, "mechanism": r.mechanism[:300],
+                "confidence": r.confidence, "source": r.source,
+                "valid_from": r.valid_from.isoformat()
+                if r.valid_from else None,
+                "valid_to": r.valid_to.isoformat()
+                if r.valid_to else None,
+                "evidence": r.evidence} for r in rows]}
+
+
+@app.get("/api/intelligence/source-health")
+def intelligence_source_health() -> dict:
+    """Worker heartbeats + recent failures — source health view."""
+    from apex.models import WorkerFailure, WorkerHeartbeat
+    with SessionLocal() as s:
+        beats = s.execute(select(WorkerHeartbeat).order_by(
+            desc(WorkerHeartbeat.last_run_at))).scalars().all()
+        fails = s.execute(select(WorkerFailure).order_by(
+            desc(WorkerFailure.failed_at)).limit(10)).scalars().all()
+        return {
+            "workers": [{
+                "worker": b.worker, "status": b.status.value,
+                "last_run": b.last_run_at.isoformat()
+                if b.last_run_at else None,
+                "last_success": b.last_success_at.isoformat()
+                if b.last_success_at else None,
+                "run_count": b.run_count,
+                "last_error": (b.last_error or "")[:200],
+            } for b in beats],
+            "recent_failures": [{
+                "worker": f.worker, "error": (f.error or "")[:200],
+                "failed_at": f.failed_at.isoformat()
+                if f.failed_at else None,
+            } for f in fails],
+        }
+
+
 @app.get("/api/scores")
 def scores(
     country: str | None = None,

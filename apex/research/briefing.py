@@ -144,6 +144,20 @@ def _dollar_vols(market: str, symbols: list[str]) -> dict[str, float]:
     return out
 
 
+def _intelligence_summary(country: str, symbols: list[str]) -> dict:
+    """'What changed?' digest — failures degrade to an empty summary,
+    never break the recommendation."""
+    try:
+        from apex.intelligence.briefing_intel import (
+            intelligence_summary)
+        return intelligence_summary(market=country,
+                                    symbols=[s for s in symbols
+                                             if s][:25])
+    except Exception as exc:  # noqa: BLE001
+        return {"error": str(exc)[:200], "n_events": 0,
+                "groups": {}, "touched_symbols": []}
+
+
 def build_briefing(
     decisions_out: dict[str, Any],
     *,
@@ -221,6 +235,10 @@ def build_briefing(
                     "max_es_q05", "min_confidence", "max_uncertainty",
                     "min_dollar_vol", "blocked_regimes")},
         "meta": decisions_out.get("meta"),
+        # 'What changed?' — intelligence half; independent of the
+        # recommendation half and never a signal by itself.
+        "what_changed": _intelligence_summary(
+            country, [r.get("symbol") for r in rows[:25]]),
         "disclaimer": ("quantitative research output — a "
                        "NO_RECOMMENDATION is a valid decision; not "
                        "investment advice"),

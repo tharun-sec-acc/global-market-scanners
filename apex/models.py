@@ -94,6 +94,9 @@ class EventType(str, enum.Enum):
     PROMOTER_SELL = "promoter_sell"
     INSIDER_BUY = "insider_buy"
     INSIDER_SELL = "insider_sell"
+    BULK_DEAL = "bulk_deal"
+    BLOCK_DEAL = "block_deal"
+    OWNERSHIP_CHANGE = "ownership_change"
     SHARE_PLEDGE = "share_pledge"
     PLEDGE_REDUCTION = "pledge_reduction"
     MGMT_CHANGE = "mgmt_change"
@@ -1083,3 +1086,35 @@ class PortfolioSimulation(Base):
     turnover_vs_prev: Mapped[float | None] = mapped_column(Float)
     payload: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+
+class OwnershipSnapshot(Base):
+    """Quarterly shareholding-pattern observation (PIT).
+
+    One row per (market, symbol, pattern_date). Percentages are as
+    REPORTED at pattern_date — never treat as today's live holdings.
+    ``raw`` preserves the source payload for audit.
+    """
+
+    __tablename__ = "ownership_snapshots"
+    __table_args__ = (
+        UniqueConstraint("market", "symbol", "pattern_date",
+                         name="uq_ownsnap_key"),
+        Index("ix_ownsnap_sym", "market", "symbol", "pattern_date"),
+    )
+
+    snap_id: Mapped[str] = mapped_column(String(40), primary_key=True,
+                                         default=_uuid)
+    market: Mapped[str] = mapped_column(String(10), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(40), nullable=False)
+    pattern_date: Mapped[date] = mapped_column(Date, nullable=False)
+    promoter_pct: Mapped[float | None] = mapped_column(Float)
+    promoter_pledged_pct: Mapped[float | None] = mapped_column(Float)
+    fii_pct: Mapped[float | None] = mapped_column(Float)
+    dii_pct: Mapped[float | None] = mapped_column(Float)
+    public_pct: Mapped[float | None] = mapped_column(Float)
+    others_pct: Mapped[float | None] = mapped_column(Float)
+    source: Mapped[str] = mapped_column(String(120), default="")
+    retrieved_at: Mapped[datetime] = mapped_column(DateTime,
+                                                   default=_utcnow)
+    raw: Mapped[dict] = mapped_column(JSON, default=dict)
