@@ -99,12 +99,33 @@ def extract_periods(facts: dict) -> list[dict[str, Any]]:
     period_meta: dict[tuple, dict] = {}
 
     for metric, (concept, kind) in CONCEPTS.items():
-        entries = _entries(facts, concept, kind)
-        if not entries and metric == "revenue":
-            # ASC-606 fallback
-            entries = _entries(
-                facts, CONCEPTS["revenue_606"][0], "flow")
-        picked = _latest_per_period(entries)
+        if metric == "revenue":
+            # Two revenue tags coexist: legacy 'Revenues' (pre-ASC-606
+            # filers) and 'RevenueFromContractWithCustomer…' (new). Merge
+            # both per-period; where they overlap prefer the concept
+            # covering the NEWEST period (recent filers' canonical tag).
+            merged: dict[tuple, dict] = {}
+            cover: dict[str, str] = {}
+            for cname in (concept, CONCEPTS["revenue_606"][0]):
+                ents = _entries(facts, cname, "flow")
+                if not ents:
+                    continue
+                p = _latest_per_period(ents)
+                latest_end = max(e.get("end") or "" for e in ents)
+                cover[cname] = latest_end
+                for k, v in p.items():
+                    merged.setdefault(k, {})[cname] = v
+            if cover:
+                primary = max(cover, key=cover.get)  # newest coverage
+                picked = {}
+                for k, variants in merged.items():
+                    e = variants.get(primary) or next(
+                        iter(variants.values()))
+                    picked[k] = e
+            else:
+                picked = {}
+        else:
+            picked = _latest_per_period(_entries(facts, concept, kind))
         for key, e in picked.items():
             end, fp = key
             if not fp or not (fp == "FY" or fp.startswith("Q")):
