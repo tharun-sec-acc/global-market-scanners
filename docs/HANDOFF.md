@@ -65,6 +65,11 @@ regressed â€” investigate before adding features.
   forensics (Sloan accruals etc.), valuation models, options (US/yfinance),
   regime detection, stress tests, portfolio weighting comparison,
   position sizing (6 rules ported from screener, `sizing.py`).
+- `analysis/portfolio_build.py` + `apex portfolio-build` — §20 bridge:
+  latest `direction_predictions` UP slate → sector-capped universe →
+  weighting comparison → `portfolio_simulations` append-only table
+  (weights, exposure, concentration, liquidity, turnover vs prev,
+  benchmark-relative stats). Research-only, no live trading.
 
 ### ML stack (`apex/ml/`) â€” the model-zoo backbone
 - `features.py` â€” 54 causal features, 5 blocks (price/vol/volume/tech/

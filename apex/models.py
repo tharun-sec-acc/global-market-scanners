@@ -1051,3 +1051,35 @@ class DirectionEval(Base):
     n_resolved: Mapped[int] = mapped_column(Integer, default=0)
     metrics: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+
+class PortfolioSimulation(Base):
+    """Append-only portfolio construction snapshot (§20/§24).
+
+    One row per (as_of_date, market, horizon, scheme) — the hypothetical
+    portfolio built from that day's decide rankings, with weights,
+    constraints applied, exposure/concentration metrics, and turnover
+    vs the previous simulation. Never updated; enables
+    recommendation-to-portfolio accountability.
+    """
+
+    __tablename__ = "portfolio_simulations"
+    __table_args__ = (
+        UniqueConstraint("as_of_date", "market", "horizon", "scheme",
+                         name="uq_portfolio_sim"),
+        Index("ix_portfolio_sim", "market", "as_of_date"),
+    )
+
+    sim_id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_uuid)
+    as_of_date: Mapped[date] = mapped_column(Date, nullable=False)
+    market: Mapped[str] = mapped_column(String(10), nullable=False)
+    horizon: Mapped[str] = mapped_column(String(20), default="20d")
+    scheme: Mapped[str] = mapped_column(String(40), default="")
+    top_n: Mapped[int] = mapped_column(Integer, default=0)
+    symbols: Mapped[list] = mapped_column(JSON, default=list)
+    weights: Mapped[dict] = mapped_column(JSON, default=dict)
+    sector_exposure: Mapped[dict] = mapped_column(JSON, default=dict)
+    metrics: Mapped[dict] = mapped_column(JSON, default=dict)
+    turnover_vs_prev: Mapped[float | None] = mapped_column(Float)
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)

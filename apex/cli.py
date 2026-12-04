@@ -530,6 +530,40 @@ def portfolio_cmd(market: str, symbols: str, limit: int) -> None:
     click.echo(json.dumps(out, indent=2, default=str))
 
 
+@cli.command("portfolio-build")
+@click.option("-m", "--market", default="US")
+@click.option("--horizon", default="20d")
+@click.option("--top-n", type=int, default=10)
+@click.option("--scheme", default="risk_parity",
+              type=click.Choice(["equal_weight", "market_cap_weight",
+                                 "inverse_vol", "min_variance",
+                                 "risk_parity", "vol_target_10",
+                                 "max_diversification"]))
+@click.option("--sector-cap", type=float, default=0.30,
+              help="Max count fraction per sector (0=off)")
+@click.option("--min-dollar-vol", type=float, default=None,
+              help="Liquidity floor on 20d median dollar volume")
+@click.option("--no-persist", is_flag=True)
+def portfolio_build_cmd(market: str, horizon: str, top_n: int,
+                        scheme: str, sector_cap: float,
+                        min_dollar_vol: float, no_persist: bool) -> None:
+    """§20 — hypothetical portfolio from latest decide() UP rankings.
+
+    Selects top-N UP names with a sector cap, prices the weighting
+    schemes on stored bars, reports exposure/concentration/turnover/
+    benchmark-relative stats, and appends a PortfolioSimulation row.
+    """
+    import json
+
+    from apex.analysis import portfolio_build as pb
+
+    out = pb.build_portfolio(
+        market, horizon=horizon, top_n=top_n, scheme=scheme,
+        sector_cap=sector_cap or None, min_dollar_vol=min_dollar_vol,
+        persist=not no_persist)
+    click.echo(json.dumps(out, indent=2, default=str))
+
+
 @cli.command("size")
 @click.option("-m", "--market", default="US")
 @click.option("--symbols", default="",
