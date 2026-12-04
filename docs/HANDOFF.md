@@ -1,7 +1,7 @@
 # HANDOFF — global-market-scanners / APEX
 
 **Audience**: the next LLM (or human) continuing this repo.
-**Last verified**: 209 tests passing, Python 3.14 venv, Windows/PowerShell.
+**Last verified**: 267 tests passing, Python 3.14 venv, Windows/PowerShell.
 **Read this first**, then `docs/RUNBOOK.md` (commands), `docs/METHODOLOGY.md`
 (quant rationale), `docs/KNOWN_LIMITATIONS.md` (numbered caveats 1–42).
 
@@ -30,13 +30,12 @@
 
 | Check | Result |
 |---|---|
-| `pytest tests/apex -q` | **209 passed** |
-| `apex zoo-status` | 38 models registered, **19 runnable**, 19 dep/stub-gated |
-| `apex recommend -m US --top 5` | live-ranked picks with enrichment |
-| `apex stats-run MSFT --model arima` | live ARIMA fit, 500 obs |
-| `apex magic -m US` | live Magic Formula screen (BMY, PG selected) |
+| `pytest tests/apex -q` | **267 passed, 1 skipped** |
+| `apex zoo-status` | 45 models registered, ~27 runnable, rest dep/stub-gated |
+| `apex decide -m US --horizon 20d` | live UP/DOWN/NEUTRAL/ABSTAIN snapshots persisted |
+| `apex source-status [--probe]` | 119-source audited catalogue |
 
-If tests drop below 209 or `zoo-status` runnable count drops, something
+If tests drop below 267 or `zoo-status` runnable count drops, something
 regressed — investigate before adding features.
 
 ## 2. What is DONE (verified working, don't rebuild)
@@ -87,6 +86,16 @@ regressed — investigate before adding features.
   runners (univariate baselines; HMM dep-gated).
 - `quantile.py` — per-quantile pinball-loss GBM return bands.
 - `importance.py` — permutation feature importance on held-out tail.
+- `meta.py` — OOF member predictions → logistic stack (meta on OOF rows
+  only) + **DMA** (recency-decayed OOF loss), **BMA** (BIC-weighted
+  subsets), **regime-aware** weighting. `decide --meta-method` selects.
+- `external.py` — opt-in external feature families (`decide --external`,
+  `build_dataset(external=True)`): FRED/COT macro panels + per-symbol
+  GDELT/Google-News attention, asof-joined PIT.
+- `econometrics.py` — Hurst (R/S), ADF, KPSS, OU half-life, Ljung-Box;
+  all return honest error dicts, never raise. `diagnose_series()` battery.
+- `docs/MODEL_INVENTORY.md` — honest §3 coverage audit: 43 zoo models,
+  what runs, what's stubbed, priority gaps.
 
 ### Product layer (`apex/research/`)
 - `recommender.py` — `recommend_market()`: ranked picks per market with
@@ -119,10 +128,10 @@ status api init-db ml-models eval-models llm-bench`
 | Event-impact features (Task F) | event-study infra exists; per-event-type label builders thin | Needs more event history to be meaningful |
 | ~~Stacking/meta-learner~~ | **DONE** — `apex/ml/meta.py` (OOF stacking, logistic meta, disagreement stats) + `apex/research/decisions.py` unified engine + `direction_predictions`/`direction_evals` tables + `decide`/`decide-resolve` CLI | Meta trains on OOF only; UP/DOWN/NEUTRAL/ABSTAIN per horizon |
 | Learned ensemble weights / per-market model selection | **PARTIAL** — meta-model exists for `decide`; `recommend` still fixed DEFAULT_MODELS | Auto-select per market per task still open |
-| DMA/BMA/regime-aware meta variants | not built | Logistic OOF stack is v1; regime conditioning + DMA/BMA are the honest upgrades |
+| ~~DMA/BMA/regime-aware meta variants~~ | **DONE** — `dma_weights`, `bma_weights`/`bma_predict`, `regime_meta_weights`/`regime_predict` in `ml/meta.py`; `DirectionConfig.meta_method` dispatches in `decide_market` | Rank aggregation/LTR/correlation-aware selection still open |
 | Explanation depth (§D 20-field) | **PARTIAL** — evidence payload has probs/returns/uncertainty/families/regime/freshness/versions; LLM narrative not wired | `apex.ai.ollama` explains verified output only — never invents probs |
 | Ranking views §E | **PARTIAL** — 7 boards in decide payload (upside/downside/outperform/risk-adj/agreement/uncertainty/downside-risk); sector/mcap splits need fundamentals join | Universe = dataset limit, not full exchange |
-| External data programme | **DONE pass 1** — `connectors/altdata.py` + `connectors/sources.py` (119-source audited catalogue, `source-status`/`alt-fetch` CLI); SEC XBRL facts, GDELT, WB, IMF, ECB, CFTC COT, OpenAlex, Crossref live-verified | `docs/data_sources/SOURCE_STATUS.md`; key-gated sources stubbed honestly |
+| External data programme | **DONE pass 2** — SEC XBRL/GDELT/WB/IMF/ECB/CFTC/OpenAlex/Crossref adapters live-verified; `--external` feature families wired into `build_dataset`; `docs/data_sources/SOURCE_STATUS.md` | Key-gated sources (FRED/EODHD/TwelveData) stubbed honestly — set env keys to activate |
 | Next.js frontend | large project, out of scope so far | Current UI = single HTML dashboard |
 | Sizing→portfolio simulation | budgets compare correctly; no fill simulator | APEX backtester evaluates signals, not positions |
 | India F&O data | data source absent | Options module is US/yfinance only |
@@ -190,8 +199,8 @@ status api init-db ml-models eval-models llm-bench`
 ```powershell
 cd C:\Users\SI1107\fin\global-market-scanners
 $env:PYTHONUTF8='1'
-.\.venv\Scripts\python.exe -m pytest tests/apex -q      # expect 209
-.\.venv\Scripts\python.exe -m apex zoo-status           # 19 runnable
+.\.venv\Scripts\python.exe -m pytest tests/apex -q      # expect 267
+.\.venv\Scripts\python.exe -m apex zoo-status           # ~27 runnable
 .\.venv\Scripts\python.exe -m apex recommend -m US --top 3 --limit 30
 .\.venv\Scripts\python.exe -m apex wf-eval hgb_clf -m US --task C_outperform --splits 3
 .\.venv\Scripts\python.exe -m apex stats-run AAPL --model kalman

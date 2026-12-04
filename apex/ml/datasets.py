@@ -87,6 +87,8 @@ def build_dataset(
     feature_subset: list[str] | None = None,
     fund_by_symbol: dict[str, dict[str, Any]] | None = None,
     event_dates: dict[str, list[str]] | None = None,
+    external: bool = False,
+    external_opts: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Assemble ``{X, y, feature_names, meta}`` for one prediction task.
 
@@ -153,6 +155,21 @@ def build_dataset(
     # median-impute, then 0 for columns whose median is itself NaN
     # (e.g. all-NaN fundamentals block) — estimators reject NaN input
     X = X.fillna(X.median(numeric_only=True)).fillna(0.0)
+
+    # ---- external feature families (macro/COT/news) — opt-in ---------
+    ext_cols: list[str] = []
+    if external:
+        from apex.ml import external as ext_mod
+        Xr = X.reset_index()
+        Xr = ext_mod.attach_external(
+            Xr, market, **(external_opts or {}))
+        ext_cols = [c for c in ext_mod.EXTERNAL_FEATURES
+                    if c in Xr.columns]
+        # restore canonical row order (attach sorts by date internally),
+        # then impute external NaNs the same way as panel features —
+        # estimators downstream receive raw ndarrays, no second chance
+        X = Xr.set_index(["date", "symbol"]).loc[X.index]
+        X = X.fillna(X.median(numeric_only=True)).fillna(0.0)
 
     out: dict[str, Any] = {
         "task": tkey, "market": market.upper(),

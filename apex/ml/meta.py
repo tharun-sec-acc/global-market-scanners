@@ -252,7 +252,198 @@ def member_latest_scores(
             "n_symbols": len(out)}
 
 
+# ------------------------------------------------- alternative combiners
+
+def _member_logloss(y: np.ndarray, p: np.ndarray) -> float:
+    eps = 1e-6
+    p = np.clip(p, eps, 1 - eps)
+    return float(-np.mean(y * np.log(p) + (1 - y) * np.log(1 - p)))
+
+
+def dma_weights(oof: pd.DataFrame, member_cols: list[str], *,
+                decay: float = 0.995) -> dict[str, Any]:
+    """Dynamic Model Averaging — recency-decayed OOF performance weights.
+
+    Each member's weight ∝ exp(-decayed cumulative log-loss): ``decay``
+    <1 forgets old OOF rows so weights track *current* member quality.
+    """
+    y = oof["y"].to_numpy(dtype=float)
+    n = len(y)
+    tw = decay ** np.arange(n - 1, -1, -1, dtype=float)
+    tw /= tw.sum()
+    losses = {}
+    for c in member_cols:
+        p = oof[c].to_numpy(dtype=float)
+        ok = np.isfinite(p) & np.isfinite(y)
+        if ok.sum() < 30:
+            losses[c] = np.inf
+            continue
+        pc = np.clip(p[ok], 1e-6, 1 - 1e-6)
+        ll = -(y[ok] * np.log(pc) + (1 - y[ok]) * np.log(1 - pc))
+        losses[c] = float(np.sum(tw[ok] * ll))
+    finite = {c: l for c, l in losses.items() if np.isfinite(l)}
+    if not finite:
+        return {"error": "no member has enough OOF rows",
+                "method": "dma"}
+    arr = np.asarray(list(finite.values()))
+    z = np.exp(-(arr - arr.min()) / max(arr.std(), 1e-6))
+    w = z / z.sum()
+    return {
+        "method": "dma", "decay": decay,
+        "weights": {c: round(float(wi), 5)
+                    for c, wi in zip(finite.keys(), w)},
+        "losses": {c: round(l, 5) for c, l in finite.items()},
+    }
+
+
+def bma_weights(oof: pd.DataFrame, member_cols: list[str], *,
+                max_members_per_subset: int = 4,
+                max_subsets: int = 64) -> dict[str, Any]:
+    """Bayesian Model Averaging over member subsets.
+
+    Enumerates member subsets, fits a logistic stack per subset on OOF,
+    weights each by exp(-0.5 * ΔBIC). Redundant/correlated members get
+    down-weighted automatically — subsets that don't improve fit lose
+    posterior mass. ``_models``/``_member_cols``/``_weights`` are kept
+    in-memory for bma_predict (not JSON-serializable by design).
+    """
+    import itertools
+
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.metrics import log_loss
+
+    y = oof["y"].to_numpy(dtype=float)
+    ok_y = np.isfinite(y)
+    cols = list(member_cols)
+    subsets = []
+    for r in range(1, min(max_members_per_subset, len(cols)) + 1):
+        subsets.extend(itertools.combinations(cols, r))
+    if len(subsets) > max_subsets:
+        # keep only subsets drawn from the best univariate members
+        scores = []
+        for c in cols:
+            p = oof[c].to_numpy(dtype=float)
+            ok = ok_y & np.isfinite(p)
+            if ok.sum() > 30:
+                scores.append((_member_logloss(y[ok], p[ok]), c))
+        scores.sort()
+        keep = {c for _, c in scores[:max_members_per_subset]}
+        subsets = [s for s in subsets if set(s) <= keep][:max_subsets]
+
+    n = int(ok_y.sum())
+    fitted_subsets = []
+    for subset in subsets:
+        X = oof[list(subset)].to_numpy(dtype=float)
+        ok = ok_y & np.isfinite(X).all(axis=1)
+        if ok.sum() < 60 or len(np.unique(y[ok])) < 2:
+            continue
+        try:
+            m = LogisticRegression(C=1.0, max_iter=500,
+                                   random_state=42)
+            m.fit(X[ok], y[ok])
+            p = m.predict_proba(X[ok])[:, 1]
+            ll = float(log_loss(y[ok], p, labels=[0, 1]))
+            k = X.shape[1] + 1
+            bic = n * np.log(max(ll, 1e-9)) + k * np.log(n)
+            fitted_subsets.append({"members": list(subset), "model": m,
+                                   "bic": float(bic),
+                                   "log_loss": ll})
+        except Exception:  # noqa: BLE001
+            continue
+    if not fitted_subsets:
+        return {"error": "no viable subsets", "method": "bma"}
+    bics = np.asarray([f["bic"] for f in fitted_subsets])
+    w = np.exp(-0.5 * (bics - bics.min()))
+    w /= w.sum()
+    return {
+        "method": "bma",
+        "subsets": [{"members": f["members"],
+                     "weight": round(float(wi), 5),
+                     "bic": round(f["bic"], 2),
+                     "log_loss": round(f["log_loss"], 4)}
+                    for f, wi in zip(fitted_subsets, w)],
+        "_models": fitted_subsets,
+        "_weights": w,
+        "_member_cols": cols,
+    }
+
+
+def bma_predict(fitted_bma: dict[str, Any],
+                X_members: np.ndarray) -> np.ndarray:
+    """BMA-weighted P(positive) across subset models."""
+    models = fitted_bma.get("_models")
+    if models is None:
+        return np.full(X_members.shape[0], np.nan)
+    cols = fitted_bma.get("_member_cols", [])
+    out = np.zeros(X_members.shape[0])
+    wsum = 0.0
+    for sub, wi in zip(models, fitted_bma["_weights"]):
+        idx = [cols.index(m) for m in sub["members"]]
+        p = sub["model"].predict_proba(X_members[:, idx])[:, 1]
+        out += wi * p
+        wsum += wi
+    return out / wsum if wsum else np.full(X_members.shape[0], np.nan)
+
+
+def regime_meta_weights(oof: pd.DataFrame, member_cols: list[str],
+                        regime_col: str = "regime",
+                        min_rows: int = 100) -> dict[str, Any]:
+    """Regime-conditional member weights.
+
+    Per regime value in ``oof[regime_col]``, DMA weights computed on
+    that regime's OOF rows only — members that work in trending markets
+    but fail in high-vol get separated honestly.
+    """
+    if regime_col not in oof.columns:
+        return {"error": f"oof lacks {regime_col!r} column",
+                "method": "regime"}
+    out = {}
+    for regime, g in oof.groupby(regime_col):
+        if len(g) < min_rows:
+            continue
+        w = dma_weights(g.reset_index(drop=True), member_cols)
+        if "weights" in w:
+            out[str(regime)] = w["weights"]
+    if not out:
+        return {"error": "no regime has enough OOF rows",
+                "method": "regime"}
+    return {"method": "regime", "regime_weights": out,
+            "regimes": list(out)}
+
+
+def regime_predict(fitted: dict[str, Any], X_members: np.ndarray,
+                   regimes: np.ndarray,
+                   member_cols: list[str] | None = None) -> np.ndarray:
+    """Weighted member-prob combination using per-row regime weights.
+
+    ``regimes``: regime label per row. Unseen regimes fall back to the
+    mean member probability (honest, not fabricated).
+    """
+    rw = (fitted or {}).get("regime_weights") or {}
+    cols = member_cols or fitted.get("_member_cols", [])
+    if not rw or not cols:
+        return np.nanmean(X_members, axis=1)
+    midx = {c: i for i, c in enumerate(cols)}
+    out = np.full(X_members.shape[0], np.nan)
+    for i, reg in enumerate(regimes):
+        w = rw.get(str(reg))
+        if not w:
+            out[i] = np.nanmean(X_members[i])
+            continue
+        num = den = 0.0
+        for c, wi in w.items():
+            j = midx.get(c)
+            if j is not None and np.isfinite(X_members[i, j]):
+                num += wi * X_members[i, j]
+                den += wi
+        if den:
+            out[i] = num / den
+    return out
+
+
 __all__ = [
     "member_oof_predictions", "fit_meta", "meta_predict",
     "member_latest_scores", "disagreement_stats",
+    "dma_weights", "bma_weights", "bma_predict",
+    "regime_meta_weights", "regime_predict",
 ]

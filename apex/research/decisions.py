@@ -53,6 +53,7 @@ class DirectionConfig:
     min_quantile_coverage: float = 0.5
     cost_bps_one_way: float = 15.0    # used when neutral_band==0
     task: str = "C_outperform"
+    meta_method: str = "logistic"     # logistic | dma | bma
 
 
 # ---------------------------------------------------------------- helpers
@@ -147,6 +148,7 @@ def decide_market(
     test_size: int = 120,
     config: DirectionConfig | None = None,
     persist: bool = True,
+    external: bool = False,
 ) -> dict[str, Any]:
     """One conclusion per security for ``market`` at ``horizon``.
 
@@ -168,7 +170,7 @@ def decide_market(
 
     # ---- 1. classification dataset → OOF → meta -------------------------
     ds = ds_mod.build_dataset(country, cfg.task, horizon=horizon,
-                              limit=limit)
+                              limit=limit, external=external)
     if "error" in ds:
         return ds
     oof_res = meta_mod.member_oof_predictions(
@@ -186,7 +188,7 @@ def decide_market(
     if "error" in latest:
         return {**latest, "stage": "latest_scores"}
 
-    # meta probability per symbol
+    # meta probability per symbol — method-selectable combiner
     member_cols = oof_res["member_cols"]
     p_out: dict[str, float] = {}
     member_mat_rows = []
@@ -197,13 +199,15 @@ def decide_market(
         member_mat_rows.append((sym, vec))
     if member_mat_rows:
         Xmeta = np.asarray([v for _, v in member_mat_rows])
-        pvals = meta_mod.meta_predict(fitted, Xmeta)
+        pvals = _meta_probs(cfg.meta_method, oof_res["oof"],
+                            fitted, Xmeta, member_cols)
         for (sym, _), pv in zip(member_mat_rows, pvals):
-            p_out[sym] = float(pv)
+            if np.isfinite(pv):
+                p_out[sym] = float(pv)
 
     # ---- 2. return bands → absolute direction ---------------------------
     ds_ret = ds_mod.build_dataset(country, "B_return", horizon=horizon,
-                                  limit=limit)
+                                  limit=limit, external=external)
     bands: dict[str, dict] = {}
     if "error" not in ds_ret:
         band_res = qmod.predict_bands(ds_ret)
@@ -229,8 +233,9 @@ def decide_market(
         "generated_at": pd.Timestamp.now().isoformat(),
         "config": {k: getattr(cfg, k) for k in
                    ("up_p", "down_p", "neutral_band", "min_members",
-                    "max_member_spread", "min_oof_auc")},
-        "meta": {"oof_metrics": fitted.get("oof_metrics"),
+                    "max_member_spread", "min_oof_auc", "meta_method")},
+        "meta": {"method": cfg.meta_method,
+                 "oof_metrics": fitted.get("oof_metrics"),
                  "coef": fitted.get("coef"),
                  "members": oof_res["members"],
                  "n_oof": oof_res["n_rows"]},
@@ -249,6 +254,34 @@ def decide_market(
         except Exception as exc:  # noqa: BLE001
             out["persistence"] = {"error": str(exc)[:200]}
     return out
+
+
+def _meta_probs(method: str, oof: pd.DataFrame,
+                fitted_logistic: dict, X_members: np.ndarray,
+                member_cols: list[str]) -> np.ndarray:
+    """Dispatch to the selected meta-combiner. All train on OOF only."""
+    from apex.ml import meta as meta_mod
+    if method == "dma":
+        w = meta_mod.dma_weights(oof, member_cols)
+        weights = w.get("weights") or {}
+        if not weights:
+            return np.full(X_members.shape[0], np.nan)
+        midx = {c: i for i, c in enumerate(member_cols)}
+        out = np.zeros(X_members.shape[0])
+        wsum = 0.0
+        for c, wi in weights.items():
+            j = midx.get(c)
+            if j is not None:
+                out += wi * X_members[:, j]
+                wsum += wi
+        return out / wsum if wsum else np.full(X_members.shape[0], np.nan)
+    if method == "bma":
+        bma = meta_mod.bma_weights(oof, member_cols)
+        if "subsets" not in bma:
+            return np.full(X_members.shape[0], np.nan)
+        return meta_mod.bma_predict(bma, X_members)
+    # default: logistic OOF stack (calibrated)
+    return meta_mod.meta_predict(fitted_logistic, X_members)
 
 
 def _decide_one(

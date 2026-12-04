@@ -1270,10 +1270,16 @@ def quantile_cmd(market: str, horizon: str, symbol: str, limit: int,
               help="Calibrated P(outperform) gate for UP")
 @click.option("--down-p", type=float, default=None,
               help="P(outperform) <= this leans DOWN")
+@click.option("--meta-method", default="logistic",
+              type=click.Choice(["logistic", "dma", "bma"]),
+              help="Meta-combiner: OOF logistic stack, DMA, or BMA")
+@click.option("--external", is_flag=True,
+              help="Attach macro/COT/news-attention feature families")
 @click.option("--no-persist", is_flag=True)
 def decide_cmd(market: str, horizon: str, models: str, limit: int,
                n_splits: int, train_size: int, test_size: int,
-               up_p: float, down_p: float, no_persist: bool) -> None:
+               up_p: float, down_p: float, meta_method: str,
+               external: bool, no_persist: bool) -> None:
     """Unified UP/DOWN/NEUTRAL/ABSTAIN decision per security+ horizon.
 
     The central product: OOF-stacked calibrated probabilities +
@@ -1284,7 +1290,8 @@ def decide_cmd(market: str, horizon: str, models: str, limit: int,
 
     from apex.research import decisions
 
-    cfg = decisions.DirectionConfig(horizon=horizon)
+    cfg = decisions.DirectionConfig(horizon=horizon,
+                                    meta_method=meta_method)
     if up_p is not None:
         cfg.up_p = up_p
     if down_p is not None:
@@ -1293,7 +1300,7 @@ def decide_cmd(market: str, horizon: str, models: str, limit: int,
     out = decisions.decide_market(
         market, horizon=horizon, models=names, limit=limit,
         n_splits=n_splits, train_size=train_size, test_size=test_size,
-        config=cfg, persist=not no_persist)
+        config=cfg, persist=not no_persist, external=external)
     click.echo(json.dumps(out, indent=2, default=str))
 
 
