@@ -205,17 +205,65 @@ def alpha_search(
         {k: v for k, v in pvals.items() if v is not None}) \
         if pvals else {"note": "no directional-accuracy counts"}
 
+    # persist top candidates into the alpha lifecycle (§12):
+    # DISCOVERED -> VALIDATING when walk-forward metrics exist.
+    # Nothing auto-approves — APPROVED requires the full gate suite.
+    persistence = _persist_alphas(scored[:10], market)
+
     return {
         "market": market.upper(), "n_evals": n_evals,
         "n_candidates": len(scored),
         "top": scored[:15],
         "errors": [r for r in evals if "error" in r][:20],
         "multiple_testing": mt,
+        "alpha_lifecycle": persistence,
         "caveat": ("screening uses contiguous split; walk-forward is "
                    "confirm-only — treat top ranks as research leads, "
                    "not validated edges; selection bias across the "
                    "search is corrected only approximately"),
     }
+
+
+def _persist_alphas(top: list[dict], market: str) -> dict[str, Any]:
+    """Write top candidates to alpha_candidates + advance FSM.
+
+    A combo becomes VALIDATING only when it has walk-forward metrics;
+    screen-only results stay DISCOVERED. Best-effort per candidate.
+    """
+    try:
+        from apex.ml import contracts as _c
+    except Exception as exc:  # noqa: BLE001
+        return {"error": f"contracts unavailable: {exc}"}
+    out = []
+    for r in top:
+        name = (f"combo:{r.get('model')}|{r.get('task')}|"
+                f"{r.get('horizon')}|{r.get('block')}|{market.upper()}")
+        definition = {
+            "kind": "model_feature_combo",
+            "model": r.get("model"), "task": r.get("task"),
+            "horizon": r.get("horizon"), "feature_block": r.get("block"),
+            "screen_score": r.get("score"),
+        }
+        metrics = {"screen": r.get("screen"),
+                   "walkforward": r.get("walkforward")}
+        up = _c.upsert_alpha(name=name, definition=definition,
+                             source="alphasearch", market=market.upper(),
+                             task=str(r.get("task", "")),
+                             rationale=("bounded alpha-search survivor; "
+                                        "screen+WF metrics attached"),
+                             metrics=metrics)
+        cid = up.get("candidate_id")
+        status = up.get("status")
+        if cid and status == "DISCOVERED" and r.get("walkforward") \
+                and "error" not in (r.get("walkforward") or {}):
+            adv = _c.advance_alpha(
+                cid, "VALIDATING", metrics=metrics,
+                method="walk_forward",
+                notes="auto-advanced by alpha-search; awaits gate suite")
+            status = adv.get("status", status)
+        out.append({"name": name, "candidate_id": cid,
+                    "status": status})
+    return {"persisted": len(out), "candidates": out}
 
 
 __all__ = ["alpha_search", "FEATURE_BLOCKS", "SEARCH_MODELS"]

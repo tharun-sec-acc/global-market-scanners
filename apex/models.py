@@ -774,3 +774,210 @@ class Hypothesis(Base):
     # {method, n, period, metrics, benchmark, notes, evaluated_at}
     registered_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
     evaluated_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+# ---------------------------------------------------------------------------
+# Canonical ML contracts (directive §3/§7/§10/§12/§19/§26)
+# ---------------------------------------------------------------------------
+
+
+class FeatureDefinition(Base):
+    """Canonical feature registry — every feature the ML stack may use.
+
+    ``features.py`` self-registers at import; the registry is the single
+    source of truth for name/block/formula/version so experiments can pin
+    ``feature_set_version`` and reproduce exactly.
+    """
+
+    __tablename__ = "feature_definitions"
+
+    name: Mapped[str] = mapped_column(String(80), primary_key=True)
+    block: Mapped[str] = mapped_column(String(40), default="price")
+    # price | volatility | volume | technical | fundamental | valuation |
+    # cross_sectional | event
+    formula: Mapped[str] = mapped_column(Text, default="")
+    source: Mapped[str] = mapped_column(String(200), default="")
+    lookback_days: Mapped[int] = mapped_column(Integer, default=0)
+    missing_policy: Mapped[str] = mapped_column(String(40), default="median")
+    version: Mapped[str] = mapped_column(String(20), default="1")
+    unit_test: Mapped[str] = mapped_column(String(200), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    registered_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+
+class ModelRun(Base):
+    """Experiment record — one row per train/eval attempt (§10).
+
+    Distinct from ``model_registry`` (lifecycle state): this is the
+    *experiment log* — hyperparams, data version, split spec, seed,
+    metrics, artifact. Promotion decisions cite run_ids.
+    """
+
+    __tablename__ = "model_runs"
+    __table_args__ = (
+        Index("ix_modelrun_model", "model_name", "task", "created_at"),
+    )
+
+    run_id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_uuid)
+    model_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    model_version: Mapped[str] = mapped_column(String(40), default="")
+    family: Mapped[str] = mapped_column(String(40), default="")
+    task: Mapped[str] = mapped_column(String(40), default="")
+    horizon: Mapped[str] = mapped_column(String(20), default="")
+    kind: Mapped[str] = mapped_column(String(20), default="")
+    features: Mapped[list] = mapped_column(JSON, default=list)
+    feature_set_version: Mapped[str] = mapped_column(String(20), default="")
+    hyperparams: Mapped[dict] = mapped_column(JSON, default=dict)
+    train_window: Mapped[dict] = mapped_column(JSON, default=dict)
+    # {start, end, n}
+    val_window: Mapped[dict] = mapped_column(JSON, default=dict)
+    test_window: Mapped[dict] = mapped_column(JSON, default=dict)
+    universe: Mapped[str] = mapped_column(String(120), default="")
+    benchmark: Mapped[str] = mapped_column(String(40), default="")
+    data_version: Mapped[str] = mapped_column(String(80), default="")
+    seed: Mapped[int | None] = mapped_column(Integer)
+    metrics: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(20), default="completed")
+    # completed | failed | running
+    artifact_path: Mapped[str] = mapped_column(String(400), default="")
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+
+class AlphaCandidate(Base):
+    """Discovered alpha/factor with lifecycle (§12).
+
+    DISCOVERED -> VALIDATING -> APPROVED -> ACTIVE -> DECAYING -> RETIRED.
+    Nothing reaches ACTIVE without walk-forward + cost + multiple-testing
+    evidence recorded in ``alpha_experiments``.
+    """
+
+    __tablename__ = "alpha_candidates"
+
+    candidate_id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_uuid)
+    name: Mapped[str] = mapped_column(String(300), nullable=False)
+    definition: Mapped[dict] = mapped_column(JSON, default=dict)
+    # {kind: feature_combo|expression|model, spec, features, params}
+    source: Mapped[str] = mapped_column(String(60), default="manual")
+    # manual | alphasearch | genetic | symbolic | imported
+    market: Mapped[str] = mapped_column(String(10), default="")
+    task: Mapped[str] = mapped_column(String(40), default="")
+    status: Mapped[str] = mapped_column(String(20), default="DISCOVERED")
+    metrics: Mapped[dict] = mapped_column(JSON, default=dict)
+    # latest {ic, rank_ic, auc, sharpe, p_value, n}
+    rationale: Mapped[str] = mapped_column(Text, default="")
+    discovered_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow,
+                                                onupdate=_utcnow)
+
+
+class AlphaExperiment(Base):
+    """One validation attempt against an alpha candidate (§12/§10)."""
+
+    __tablename__ = "alpha_experiments"
+    __table_args__ = (
+        Index("ix_alphaexp_cand", "candidate_id", "created_at"),
+    )
+
+    experiment_id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_uuid)
+    candidate_id: Mapped[str] = mapped_column(
+        ForeignKey("alpha_candidates.candidate_id"), nullable=False)
+    method: Mapped[str] = mapped_column(String(60), default="")
+    # walk_forward | purged_cv | event_study | cost_analysis | live_paper
+    period: Mapped[dict] = mapped_column(JSON, default=dict)
+    metrics: Mapped[dict] = mapped_column(JSON, default=dict)
+    passed: Mapped[bool | None] = mapped_column(Boolean)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    run_id: Mapped[str] = mapped_column(String(40), default="")
+    # link to model_runs when the experiment trained a model
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+
+class StockRanking(Base):
+    """Persisted cross-sectional ranking row (§19/§26).
+
+    One row per (as_of_date, market, symbol, task, horizon). This is what
+    makes "what did the engine rank 30/60/90 days ago" answerable.
+    """
+
+    __tablename__ = "stock_rankings"
+    __table_args__ = (
+        UniqueConstraint("as_of_date", "market", "symbol", "task",
+                         "horizon", name="uq_ranking_key"),
+        Index("ix_ranking_mkt", "market", "as_of_date", "rank"),
+    )
+
+    ranking_id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_uuid)
+    as_of_date: Mapped[date] = mapped_column(Date, nullable=False)
+    market: Mapped[str] = mapped_column(String(10), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(40), nullable=False)
+    security_id: Mapped[str | None] = mapped_column(
+        ForeignKey("securities.security_id"))
+    task: Mapped[str] = mapped_column(String(40), default="C_outperform")
+    horizon: Mapped[str] = mapped_column(String(20), default="20d")
+    rank: Mapped[int | None] = mapped_column(Integer)
+    score: Mapped[float | None] = mapped_column(Float)
+    expected_return: Mapped[float | None] = mapped_column(Float)
+    p_outperform: Mapped[float | None] = mapped_column(Float)
+    model_agreement: Mapped[float | None] = mapped_column(Float)
+    regime: Mapped[str] = mapped_column(String(40), default="")
+    model_version: Mapped[str] = mapped_column(String(120), default="")
+    n_scored: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+
+class RecommendationSnapshot(Base):
+    """Daily product output — the full recommend_market() payload (§26).
+
+    Append-only history enables recommendation-performance evaluation:
+    join snapshot -> forward returns -> did the top picks beat benchmark?
+    """
+
+    __tablename__ = "recommendation_snapshots"
+    __table_args__ = (
+        Index("ix_recsnap", "as_of_date", "market", "task"),
+    )
+
+    snapshot_id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_uuid)
+    as_of_date: Mapped[date] = mapped_column(Date, nullable=False)
+    market: Mapped[str] = mapped_column(String(10), nullable=False)
+    task: Mapped[str] = mapped_column(String(40), default="C_outperform")
+    horizon: Mapped[str] = mapped_column(String(20), default="20d")
+    top_n: Mapped[int] = mapped_column(Integer, default=20)
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    # full recommend_market() output minus nothing — JSON is cheap
+    model_versions: Mapped[dict] = mapped_column(JSON, default=dict)
+    validation_summary: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+
+class EnsemblePrediction(Base):
+    """Per-member + combined prediction per date/symbol (§11).
+
+    Storing member-level scores is what makes learned stacking possible:
+    weights are fit on OOS member predictions only — never on the same
+    rows used to evaluate the ensemble.
+    """
+
+    __tablename__ = "ensemble_predictions"
+    __table_args__ = (
+        UniqueConstraint("as_of_date", "market", "symbol", "task",
+                         "horizon", "model_name",
+                         name="uq_enspred_key"),
+        Index("ix_enspred", "market", "as_of_date"),
+    )
+
+    pred_id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_uuid)
+    as_of_date: Mapped[date] = mapped_column(Date, nullable=False)
+    market: Mapped[str] = mapped_column(String(10), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(40), nullable=False)
+    security_id: Mapped[str | None] = mapped_column(
+        ForeignKey("securities.security_id"))
+    task: Mapped[str] = mapped_column(String(40), default="")
+    horizon: Mapped[str] = mapped_column(String(20), default="")
+    model_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    # "__ensemble__" row carries the combined score
+    score: Mapped[float | None] = mapped_column(Float)
+    proba: Mapped[float | None] = mapped_column(Float)
+    rule: Mapped[str] = mapped_column(String(40), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)

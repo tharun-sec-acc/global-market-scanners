@@ -1269,6 +1269,93 @@ def zoo_importance_cmd(model: str, market: str, task: str, horizon: str,
     click.echo(json.dumps(out, indent=2, default=str))
 
 
+@cli.command("features-registry")
+@click.option("--register", is_flag=True, help="Upsert feature_definitions")
+def features_registry_cmd(register: bool) -> None:
+    """Canonical feature registry — definitions, blocks, versions."""
+    import json
+
+    from sqlalchemy import select
+
+    from apex.db import SessionLocal, init_db
+    from apex.ml import contracts as _c
+    from apex.models import FeatureDefinition
+
+    init_db()
+    out = {"version": _c.feature_set_version()}
+    if register:
+        out["register"] = _c.register_features()
+    with SessionLocal() as s:
+        rows = s.execute(select(FeatureDefinition).order_by(
+            FeatureDefinition.block, FeatureDefinition.name)).scalars().all()
+        out["n_defined"] = len(rows)
+        out["features"] = [{
+            "name": r.name, "block": r.block, "lookback": r.lookback_days,
+            "formula": r.formula, "version": r.version}
+            for r in rows]
+    click.echo(json.dumps(out, indent=2, default=str))
+
+
+@cli.command("model-runs")
+@click.option("--model", default="")
+@click.option("--limit", type=int, default=50)
+def model_runs_cmd(model: str, limit: int) -> None:
+    """Experiment log — model_runs table (hyperparams, windows, metrics)."""
+    import json
+
+    from sqlalchemy import select
+
+    from apex.db import SessionLocal, init_db
+    from apex.models import ModelRun
+
+    init_db()
+    q = select(ModelRun).order_by(ModelRun.created_at.desc()).limit(limit)
+    if model:
+        q = q.where(ModelRun.model_name == model)
+    with SessionLocal() as s:
+        rows = s.execute(q).scalars().all()
+        click.echo(json.dumps([{
+            "run_id": r.run_id, "model": r.model_name, "task": r.task,
+            "horizon": r.horizon, "seed": r.seed,
+            "feature_set": r.feature_set_version,
+            "data_version": r.data_version,
+            "test": (r.metrics or {}).get("test"),
+            "status": r.status, "created_at": str(r.created_at)}
+            for r in rows], indent=2, default=str))
+
+
+@cli.command("alphas")
+@click.option("--advance", default="", help="candidate_id to transition")
+@click.option("--to", default="", help="target status")
+@click.option("--notes", default="")
+@click.option("--limit", type=int, default=50)
+def alphas_cmd(advance: str, to: str, notes: str, limit: int) -> None:
+    """Alpha candidate lifecycle — list or advance FSM state."""
+    import json
+
+    from sqlalchemy import select
+
+    from apex.db import SessionLocal, init_db
+    from apex.ml import contracts as _c
+    from apex.models import AlphaCandidate
+
+    init_db()
+    if advance and to:
+        out = _c.advance_alpha(advance, to, notes=notes,
+                               method="manual")
+        click.echo(json.dumps(out, indent=2))
+        return
+    with SessionLocal() as s:
+        rows = s.execute(select(AlphaCandidate).order_by(
+            AlphaCandidate.discovered_at.desc()).limit(limit)
+        ).scalars().all()
+        click.echo(json.dumps([{
+            "candidate_id": r.candidate_id, "name": r.name,
+            "status": r.status, "source": r.source, "market": r.market,
+            "metrics": r.metrics, "updated_at": str(r.updated_at)}
+            for r in rows], indent=2, default=str))
+
+
 @cli.command("api")
 @click.option("--host", default="127.0.0.1")
 @click.option("--port", type=int, default=8700)

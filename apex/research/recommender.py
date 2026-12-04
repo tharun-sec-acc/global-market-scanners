@@ -193,7 +193,7 @@ def recommend_market(
     # validation badge: ensemble members' last registry metrics
     badge = _validation_badge(model_names)
 
-    return {
+    out = {
         "market": country, "task": task, "horizon": horizon,
         "generated_at": pd.Timestamp.now().isoformat(),
         "ensemble": {"rule": ensemble_rule, "members": pred["members"],
@@ -207,6 +207,42 @@ def recommend_market(
                        "investment advice; past OOS metrics do not "
                        "guarantee future results"),
     }
+
+    # canonical persistence (§26): rankings + full snapshot + member
+    # scores. Best-effort — a DB failure must not kill the run.
+    try:
+        from apex.ml import contracts as _c
+        latest = pd.Timestamp(pred["latest_date"]).date()
+        out["persistence"] = {
+            "rankings": _c.snapshot_rankings(out, as_of=latest),
+            "snapshot": _c.snapshot_recommendation(out, as_of=latest),
+            "ensemble_preds": _c.record_ensemble_predictions(
+                _ens_pred_rows(pred, country, task, horizon),
+                as_of=latest),
+        }
+    except Exception as exc:  # noqa: BLE001
+        out["persistence"] = {"error": str(exc)[:200]}
+    return out
+
+
+def _ens_pred_rows(pred: dict, market: str, task: str,
+                   horizon: str) -> list[dict]:
+    """Flatten predict_latest top rows into ensemble_predictions records."""
+    rows: list[dict] = []
+    members = pred.get("members") or []
+    for r in pred.get("top") or []:
+        for m in members:
+            key = f"p_{m}"
+            if key in r:
+                rows.append({"market": market, "symbol": r["symbol"],
+                             "task": task, "horizon": horizon,
+                             "model_name": m, "proba": r[key],
+                             "score": r[key]})
+        rows.append({"market": market, "symbol": r["symbol"],
+                     "task": task, "horizon": horizon,
+                     "model_name": "__ensemble__",
+                     "score": r.get("score"), "rule": pred.get("rule", "")})
+    return rows
 
 
 def _thesis(sym: str, row: dict, fund: dict, cats: list) -> str:

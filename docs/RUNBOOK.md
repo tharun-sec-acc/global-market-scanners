@@ -157,6 +157,15 @@ Useful endpoints (all GET unless noted):
 # feature importance — permutation on held-out tail (+ native if exposed)
 .\.venv\Scripts\python.exe -m apex zoo-importance hgb_clf -m US \
     --task C_outperform --limit 40 --repeats 5
+
+# canonical contracts — feature registry / experiment log / alpha lifecycle
+.\.venv\Scripts\python.exe -m apex features-registry --register   # upsert defs
+.\.venv\Scripts\python.exe -m apex features-registry              # list 35 feats
+.\.venv\Scripts\python.exe -m apex model-runs --model hgb_clf     # experiment log
+.\.venv\Scripts\python.exe -m apex alphas                         # alpha lifecycle
+.\.venv\Scripts\python.exe -m apex alphas --advance <id> --to VALIDATING
+# recommend/alpha-search auto-persist: stock_rankings,
+# recommendation_snapshots, ensemble_predictions, alpha_candidates
 ```
 
 ## 3. The screener bridge (secondary project, vendored)

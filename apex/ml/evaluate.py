@@ -232,6 +232,22 @@ def _register(*, model_name: str, features: list[str] | None,
     REGISTRY_PATH.parent.mkdir(parents=True, exist_ok=True)
     with REGISTRY_PATH.open("a", encoding="utf-8") as f:
         f.write(json.dumps(rec, default=str) + "\n")
+    # canonical experiment log (model_runs table) — best-effort; a DB
+    # failure must not break evaluation
+    try:
+        from apex.ml import contracts as _contracts
+        run = _contracts.record_run(
+            model_name=model_name, task=task,
+            kind="classification" if task == "classification"
+            else "regression",
+            features=features or [], seed=seed,
+            metrics=results,
+            status="completed" if status == "evaluated" else status,
+            notes=notes or rec["known_limitations"])
+        if run.get("run_id"):
+            rec["run_id"] = run["run_id"]
+    except Exception:  # noqa: BLE001
+        pass
     return rec
 
 

@@ -303,3 +303,12 @@ Ordered roughly by impact.
     shuffles features on the last 30% of the panel; with ~1y of daily
     bars the test fold is small, so importances near zero are
     inconclusive rather than proof of uselessness.
+
+43. **Canonical contracts now persist but coverage is partial.**
+    feature_definitions (35 feats), model_runs, alpha_candidates/
+    experiments, stock_rankings, recommendation_snapshots, and
+    ensemble_predictions are live tables with writers wired into
+    evaluate/recommender/alphasearch. Gaps: rankings snapshot only the
+    top-N picks (not full cross-section), ensemble_predictions cover
+    predict_latest top-50 only, and no scheduled job yet writes them
+    daily — run `apex recommend` (or wire a worker) to accrue history.
