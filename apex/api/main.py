@@ -1551,6 +1551,7 @@ td,th{border-bottom:1px solid #2a2f3a;padding:.35rem .5rem;text-align:left}
 <h1>APEX — market intelligence</h1>
 <div id="health"></div>
 <div id="system"></div>
+<h2>Morning briefing</h2><div id="briefing"></div>
 <h2>Universe coverage</h2><div id="universe"></div>
 <h2>Workers</h2><div id="workers"></div>
 <h2>Top opportunity scores</h2><div id="scores"></div>
@@ -1585,6 +1586,19 @@ function esc(s){return String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;
     <div class="card">swap ${sy.swap_percent}%</div>`;
  document.getElementById('workers').innerHTML='<table><tr><th>Worker</th><th>Status</th><th>Last run</th><th>Runs</th><th>Error</th></tr>'+
   (w.workers||[]).map(x=>`<tr><td>${esc(x.worker)}</td><td>${x.status}${x.stale?' <b style="color:#f87171">STALE</b>':''}</td><td>${x.last_run_at||''}</td><td>${x.run_count}</td><td class="muted">${esc(x.last_error||'')}</td></tr>`).join('')+'</table>';
+ const bf=[];
+ for(const mk of ['IN','US']){
+  try{bf.push(await j(`/api/briefing?market=${mk}`))}catch(e){bf.push({market:mk,error:'no snapshot yet'})}
+ }
+ document.getElementById('briefing').innerHTML=bf.map(b=>{
+  if(b.error)return `<div class="card">${b.market}: ${esc(b.error)}</div>`;
+  const r=b.recommendation;
+  const verdict=r?`<b style="color:#4ade80">${esc(r.symbol)}</b> ${esc(r.direction)} p_up=${r.p_up} exp_ret=${r.expected_return}`
+   :`<b style="color:#facc15">NO_RECOMMENDATION</b> <span class="muted">${esc((b.why||[])[0]||'')}</span>`;
+  return `<div class="card"><b>${b.market}</b> ${b.as_of} ${verdict}
+   <div class="muted">screened ${b.screened} · qualified ${b.n_qualified} · regime ${esc(b.regime||'')}</div>
+   ${(b.near_misses||[]).slice(0,3).map(n=>`<div class="muted">near-miss ${esc(n.symbol)} ${esc(n.direction)} p=${n.p_up} ✗ ${esc((n.failed_gates||[]).join(','))}</div>`).join('')}</div>`;
+ }).join(' ');
  const u=await j('/api/universe');
  document.getElementById('universe').innerHTML='<table><tr><th>Country</th><th>Exchange</th><th>Status</th><th>Count</th></tr>'+
   (u.coverage||[]).map(x=>`<tr><td>${x.country}</td><td>${esc(x.exchange)}</td><td>${x.status}</td><td>${x.count}</td></tr>`).join('')+'</table>';
