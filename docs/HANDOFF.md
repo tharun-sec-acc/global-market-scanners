@@ -66,8 +66,8 @@ regressed — investigate before adding features.
   position sizing (6 rules ported from screener, `sizing.py`).
 
 ### ML stack (`apex/ml/`) — the model-zoo backbone
-- `features.py` — 33 causal features, 4 blocks, truncation-verified
-  no-lookahead.
+- `features.py` — 54 causal features, 5 blocks (price/vol/volume/tech/
+  fund), truncation-verified no-lookahead; registry version "2".
 - `tasks.py` — all six directive §4 targets (A_rank, B_return horizons,
   C_outperform, D_downside×2, E_trend, F_event) as separate label builders.
 - `datasets.py` — panel builder joining features+labels+benchmark

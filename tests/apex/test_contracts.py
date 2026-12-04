@@ -34,7 +34,7 @@ def _schema():
 
 def test_register_features_covers_all():
     out = C.register_features()
-    assert out["registered"] == len(F.ALL_FEATURES) == 35
+    assert out["registered"] == len(F.ALL_FEATURES) == 54
     assert out["version"] == C.FEATURE_SET_VERSION
 
 
@@ -48,7 +48,7 @@ def test_feature_specs_cover_every_feature():
     for name in F.ALL_FEATURES:
         assert name in C.FEATURE_SPECS, f"{name} missing spec"
         assert C.FEATURE_SPECS[name]["block"] in {
-            "price", "volatility", "volume", "fundamental"}
+            "price", "volatility", "volume", "technical", "fundamental"}
 
 
 # ------------------------------------------------------------ model runs

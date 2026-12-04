@@ -1,6 +1,21 @@
 # EXISTING SYSTEM AUDIT — global-market-scanners / APEX
 
 **Audit date**: 2025-12-04 · **Baseline**: 209 tests passing, commit `bd458d8`
+**Update 2025-12-04 (commit `2b265db`+feature-v2)**: 284 tests passing.
+Deltas since baseline audit: unified decision engine (`research/decisions.py`
++ `ml/meta.py` OOF stacking/DMA/BMA/regime-aware), §8 explanation engine
+(`research/explain.py`), §9 drift detection (`research/drift.py`),
+119-source data programme (`connectors/altdata.py` + `sources.py`),
+external feature families (`ml/external.py`), econometrics module
+(`ml/econometrics.py`), feature factory expanded 35→**54 features**
+(registry v2: +Parkinson/GK vol, downside dev, skew/kurt, ES, max-DD,
+Chaikin A/D slope, vol-price corr, RSI/MACD/ADX/BB%/stoch/Donchian,
+momentum accel/efficiency/reversal/vol-adj momentum). Model zoo now 45
+registered / ~27 runnable (torch+catboost installed since baseline).
+Canonical contracts tables (feature_definitions, model_runs,
+alpha_candidates/experiments, ensemble_predictions,
+direction_predictions/evals) landed in `886ac50` — several §7 "NEW"
+items in TARGET_ARCHITECTURE are now DONE.
 **Scope**: full repo incl. vendored `screener/` (~253 files) · verified by
 inspection + live runs, not by trusting prior claims.
 

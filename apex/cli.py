@@ -1334,6 +1334,70 @@ def drift_cmd(market: str, horizon: str, recent: int,
     click.echo(json.dumps(out, indent=2, default=str))
 
 
+@cli.command("prices-backfill")
+@click.option("-m", "--market", default="US",
+              type=click.Choice(["US", "IN", "ALL"]))
+@click.option("--period", default="10y",
+              help="yfinance period for the deep refetch")
+@click.option("--min-bars", type=int, default=1000,
+              help="Skip symbols already having this many bars")
+@click.option("--limit", type=int, default=0,
+              help="Max symbols to process (0 = all)")
+@click.option("--from-universe", is_flag=True,
+              help="Enumerate Security table (adds missing symbols); "
+                   "default only deepens existing parquet files")
+@click.option("--sleep", type=float, default=0.5,
+              help="Seconds between fetches (rate-limit courtesy)")
+def prices_backfill_cmd(market: str, period: str, min_bars: int,
+                        limit: int, from_universe: bool,
+                        sleep: float) -> None:
+    """Deepen price history — the audit's #1 data-depth fix.
+
+    Refetches each symbol's full ``--period`` and overwrites the parquet
+    (auto_adjust makes vintages inconsistent, so append is unsafe for
+    deep history). Existing deep files are skipped.
+    """
+    import json
+    import time
+
+    from apex.analysis import prices as price_store
+
+    markets = ["US", "IN"] if market == "ALL" else [market]
+    results = []
+    for mkt in markets:
+        if from_universe:
+            syms = price_store.universe_yf_symbols(
+                mkt, limit=limit or None, min_bars=min_bars)
+        else:
+            syms = price_store.stored_symbols(mkt)
+            if min_bars:
+                syms = [s for s in syms
+                        if len(price_store.load(mkt, s)) < min_bars]
+            if limit:
+                syms = syms[:limit]
+        click.echo(f"[{mkt}] {len(syms)} symbols to backfill "
+                   f"(period={period}, min_bars={min_bars})")
+        for i, sym in enumerate(syms, 1):
+            try:
+                r = price_store.backfill_symbol(
+                    mkt, sym, period=period, min_bars=min_bars)
+            except Exception as exc:  # noqa: BLE001
+                r = {"symbol": sym, "error": str(exc)[:200]}
+            results.append({"market": mkt, **r})
+            if i % 10 == 0 or i == len(syms):
+                click.echo(f"  {i}/{len(syms)} done")
+            if sleep:
+                time.sleep(sleep)
+    ok = sum(1 for r in results if "bars" in r and "error" not in r)
+    err = sum(1 for r in results if "error" in r)
+    skip = sum(1 for r in results if "skipped" in r)
+    click.echo(json.dumps(
+        {"processed": len(results), "backfilled": ok,
+         "skipped": skip, "errors": err,
+         "first_errors": [r for r in results if "error" in r][:10]},
+        indent=2, default=str))
+
+
 @cli.command("decide-resolve")
 @click.option("-m", "--market", default="US")
 @click.option("--horizon", default="20d")

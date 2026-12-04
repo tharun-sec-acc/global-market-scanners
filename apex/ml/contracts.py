@@ -35,7 +35,7 @@ from apex.ml import features as feat_mod
 
 log = get_logger("apex.ml.contracts")
 
-FEATURE_SET_VERSION = "1"
+FEATURE_SET_VERSION = "2"
 
 # block assignment + formula docs for every feature in ALL_FEATURES.
 # lookback in trading days; missing_policy applies at dataset build.
@@ -69,6 +69,14 @@ FEATURE_SPECS: dict[str, dict[str, Any]] = {
                 "formula": "open/prev_close-1"},
     "ma_cross_50_200": {"block": "price", "lookback": 200,
                         "formula": "sma50/sma200-1"},
+    "mom_accel_21": {"block": "price", "lookback": 42,
+                     "formula": "ret_21d - ret_21d[-21]"},
+    "price_efficiency_20": {"block": "price", "lookback": 20,
+                            "formula": "|close-close[-20]| / sum|dclose|,20"},
+    "reversal_5d": {"block": "price", "lookback": 5,
+                    "formula": "-ret_5d"},
+    "vol_adj_mom_63": {"block": "price", "lookback": 63,
+                       "formula": "ret_63d / rv_63d"},
     # ---- volatility / risk ----
     "rv_5d": {"block": "volatility", "lookback": 5,
               "formula": "std(log returns,5)*sqrt(252)"},
@@ -82,6 +90,20 @@ FEATURE_SPECS: dict[str, dict[str, Any]] = {
                    "formula": "std(rv_21d,63)"},
     "vol_contraction": {"block": "volatility", "lookback": 63,
                         "formula": "rv_5d/rv_63d"},
+    "parkinson_21": {"block": "volatility", "lookback": 21,
+                     "formula": "sqrt(mean(ln(H/L)^2)/(4ln2))*sqrt(252)"},
+    "gk_21": {"block": "volatility", "lookback": 21,
+              "formula": "Garman-Klass vol estimator*sqrt(252)"},
+    "downside_dev_21": {"block": "volatility", "lookback": 21,
+                        "formula": "std(neg returns,21)*sqrt(252)"},
+    "skew_63": {"block": "volatility", "lookback": 63,
+                "formula": "skew(daily returns,63)"},
+    "kurt_63": {"block": "volatility", "lookback": 63,
+                "formula": "kurtosis(daily returns,63)"},
+    "es_5pct_63": {"block": "volatility", "lookback": 63,
+                   "formula": "mean(worst 5% daily ret,63)*sqrt(252)"},
+    "max_dd_63": {"block": "volatility", "lookback": 63,
+                  "formula": "min(close/rollmax(close,63)-1,63)"},
     # ---- volume / liquidity ----
     "rvol_20d": {"block": "volume", "lookback": 20,
                  "formula": "volume/mean(volume,20)"},
@@ -91,6 +113,23 @@ FEATURE_SPECS: dict[str, dict[str, Any]] = {
                       "formula": "sma(volume,20)/sma(volume,20)[-20]-1"},
     "amihud_20d": {"block": "volume", "lookback": 20,
                    "formula": "mean(|ret|/dollar_vol,20)*1e9"},
+    "ad_slope_20": {"block": "volume", "lookback": 20,
+                    "formula": "Chaikin A/D diff(20)/sum(dollar_vol,20)"},
+    "vol_price_corr_20": {"block": "volume", "lookback": 20,
+                          "formula": "corr(ret, volume pct_change,20)"},
+    # ---- technical (delegates to analysis/technical.py) ----
+    "rsi_14": {"block": "technical", "lookback": 14,
+               "formula": "RSI(14)/100"},
+    "macd_hist_pct": {"block": "technical", "lookback": 35,
+                      "formula": "(macd line - signal)/close"},
+    "adx_14": {"block": "technical", "lookback": 28,
+               "formula": "ADX(14)/100"},
+    "bb_pct_20": {"block": "technical", "lookback": 20,
+                  "formula": "(close-lowerBB)/(upperBB-lowerBB)"},
+    "stoch_k_14": {"block": "technical", "lookback": 14,
+                   "formula": "stochastic %K(14)/100"},
+    "donchian_pos_20": {"block": "technical", "lookback": 20,
+                        "formula": "(close-low20)/(high20-low20)"},
     # ---- fundamental (latest PIT snapshot joined on date) ----
     "pe_ratio": {"block": "fundamental", "lookback": 0,
                  "formula": "snapshot pe_ratio"},

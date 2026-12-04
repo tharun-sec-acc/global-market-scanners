@@ -97,7 +97,7 @@ SAC/A3C: not implemented.
 
 | family | status |
 |---|---|
-| OHLCV/price, technical, momentum, volatility, liquidity, fundamentals | ✅ 35 features in `features.py` |
+| OHLCV/price, technical, momentum, volatility, liquidity, fundamentals | ✅ 54 features in `features.py` (registry v2) |
 | Macro (FRED/COT), news-attention | ✅ `ml/external.py` — opt-in `external=True` |
 | Earnings revisions, ownership/institutional, derivatives, sector/industry, commodity/FX exposure, breadth, graph, alt-data | ❌ data sources absent or pending (13F, options chains, GNN graph) |
 

@@ -122,3 +122,72 @@ def update_symbol(country: str, yf_symbol: str, lookback_days: int = 400) -> int
     df = df.rename(columns=rename)
     keep = [c for c in COLS if c in df.columns]
     return append(country, yf_symbol, df[keep])
+
+
+def backfill_symbol(
+    country: str,
+    yf_symbol: str,
+    *,
+    period: str = "10y",
+    min_bars: int = 1000,
+) -> dict[str, Any]:
+    """Deepen one symbol's history to ``period`` when below ``min_bars``.
+
+    Full refetch + overwrite (not append): yfinance ``auto_adjust``
+    normalizes the whole series to the latest corporate actions, so
+    merging vintages of differently-adjusted bars would corrupt prices.
+    A complete refetch is self-consistent.
+    """
+    old = load(country, yf_symbol)
+    if len(old) >= min_bars:
+        return {"symbol": yf_symbol, "skipped": "already deep",
+                "bars": len(old)}
+    df = fetch_yf(yf_symbol, period=period)
+    if df.empty:
+        return {"symbol": yf_symbol, "error": "fetch returned empty"}
+    save(country, yf_symbol, df)
+    return {"symbol": yf_symbol, "bars": len(df),
+            "first": str(df["date"].min().date()),
+            "last": str(df["date"].max().date()),
+            "previous_bars": len(old)}
+
+
+def stored_symbols(country: str) -> list[str]:
+    """Symbols with a parquet in the store for ``country``."""
+    d = SETTINGS.price_dir / country.upper()
+    if not d.exists():
+        return []
+    return sorted(p.stem for p in d.glob("*.parquet"))
+
+
+def universe_yf_symbols(country: str, *, limit: int | None = None,
+                        min_bars: int = 0) -> list[str]:
+    """yfinance symbols for ACTIVE securities in ``country``.
+
+    Reads ``provider_refs['yfinance']`` (falls back to raw symbol).
+    ``min_bars`` pre-filters out symbols whose store file is already
+    deep enough — avoids pointless refetches.
+    """
+    from sqlalchemy import select
+
+    from apex.db import SessionLocal, init_db
+    from apex.models import ListingStatus, Security
+
+    init_db()
+    out: list[str] = []
+    with SessionLocal() as s:
+        rows = s.execute(select(Security).where(
+            Security.country == country.upper(),
+            Security.status == ListingStatus.ACTIVE,
+        ).order_by(Security.symbol)).scalars().all()
+        for r in rows:
+            yfs = r.yf_symbol
+            if not yfs:
+                continue
+            if min_bars:
+                if len(load(country, yfs)) >= min_bars:
+                    continue
+            out.append(yfs)
+            if limit and len(out) >= limit:
+                break
+    return out

@@ -49,6 +49,42 @@ def atr(df: pd.DataFrame, n: int = 14) -> pd.Series:
     return tr.ewm(alpha=1 / n, adjust=False, min_periods=n).mean()
 
 
+def adx(df: pd.DataFrame, n: int = 14) -> pd.Series:
+    """Average Directional Index (Wilder smoothing).
+
+    +DI/−DI from directional movement, TR for normalization, DX then
+    Wilder-smoothed. Returns ADX in [0, 100]; NaN during warmup.
+    """
+    high, low, close = df["high"], df["low"], df["close"]
+    up, dn = high.diff(), -low.diff()
+    plus_dm = pd.Series(
+        np.where((up > dn) & (up > 0), up, 0.0), index=df.index)
+    minus_dm = pd.Series(
+        np.where((dn > up) & (dn > 0), dn, 0.0), index=df.index)
+    prev_close = close.shift(1)
+    tr = pd.concat(
+        [(high - low), (high - prev_close).abs(),
+         (low - prev_close).abs()], axis=1).max(axis=1)
+    alpha = 1.0 / n
+    tr_s = tr.ewm(alpha=alpha, adjust=False, min_periods=n).mean()
+    pdm_s = plus_dm.ewm(alpha=alpha, adjust=False,
+                        min_periods=n).mean()
+    mdm_s = minus_dm.ewm(alpha=alpha, adjust=False,
+                         min_periods=n).mean()
+    pdi = 100 * pdm_s / tr_s.replace(0, np.nan)
+    mdi = 100 * mdm_s / tr_s.replace(0, np.nan)
+    dx = 100 * (pdi - mdi).abs() / (pdi + mdi).replace(0, np.nan)
+    return dx.ewm(alpha=alpha, adjust=False, min_periods=n).mean()
+
+
+def stochastic(df: pd.DataFrame, n: int = 14) -> pd.Series:
+    """%K of the stochastic oscillator (0-100)."""
+    low_n = df["low"].rolling(n, min_periods=n).min()
+    high_n = df["high"].rolling(n, min_periods=n).max()
+    rng = (high_n - low_n).replace(0, np.nan)
+    return 100 * (df["close"] - low_n) / rng
+
+
 def bollinger(s: pd.Series, n: int = 20, k: float = 2.0):
     mid = sma(s, n)
     sd = s.rolling(n, min_periods=n).std()
