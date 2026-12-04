@@ -1412,6 +1412,42 @@ def prices_backfill_cmd(market: str, period: str, min_bars: int,
         indent=2, default=str))
 
 
+@cli.command("sec-facts")
+@click.argument("symbol")
+@click.option("-c", "--cik", default="", help="CIK override")
+@click.option("--no-fetch", is_flag=True, help="Cache-only mode")
+def sec_facts_cmd(symbol: str, cik: str, no_fetch: bool) -> None:
+    """SEC XBRL companyfacts → PIT fundamental snapshots (US only).
+
+    Each snapshot row carries the filing's ``filed`` date — true
+    point-in-time fundamentals for backtests, not retrieval-time PIT.
+    """
+    import json
+
+    from sqlalchemy import select
+
+    from apex.connectors import secfacts
+    from apex.db import SessionLocal, init_db
+    from apex.models import Security
+
+    init_db()
+    country = "US"
+    with SessionLocal() as s:
+        sec = s.execute(select(Security).where(
+            Security.country == country,
+            Security.symbol == symbol.upper())).scalar_one_or_none()
+        if sec is None:
+            click.echo(json.dumps({"error": f"{symbol} not in "
+                                   "US security master"}))
+            sys.exit(2)
+        if cik:
+            sec.provider_refs = {**(sec.provider_refs or {}),
+                                 "cik": cik}
+        out = secfacts.snapshot_cik(s, sec, fetch=not no_fetch)
+        s.commit()
+    click.echo(json.dumps(out, indent=2, default=str))
+
+
 @cli.command("rank-eval")
 @click.option("-m", "--market", default="US")
 @click.option("--task", default="A_rank")
