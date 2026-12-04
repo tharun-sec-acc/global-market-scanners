@@ -1412,6 +1412,25 @@ def prices_backfill_cmd(market: str, period: str, min_bars: int,
         indent=2, default=str))
 
 
+@cli.command("rank-eval")
+@click.option("-m", "--market", default="US")
+@click.option("--task", default="A_rank")
+@click.option("--horizon", default="20d")
+@click.option("--member", default="__ensemble__",
+              help="model_name in ensemble_predictions "
+                   "('__ensemble__' = combined score)")
+def rank_eval_cmd(market: str, task: str, horizon: str,
+                  member: str) -> None:
+    """Cross-sectional ranking metrics on persisted predictions (§8.7)."""
+    import json
+
+    from apex.ml import rankeval
+
+    out = rankeval.eval_ensemble_predictions(
+        market, task=task, horizon=horizon, member=member)
+    click.echo(json.dumps(out, indent=2, default=str))
+
+
 @cli.command("decide-resolve")
 @click.option("-m", "--market", default="US")
 @click.option("--horizon", default="20d")
