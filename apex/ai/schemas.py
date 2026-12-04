@@ -87,8 +87,47 @@ class FilingSummary(BaseModel):
     sentiment: float = Field(ge=-1.0, le=1.0, default=0.0)
 
 
+class DecisionNarrative(BaseModel):
+    """LLM narrative for ONE direction decision (§8 explanation engine).
+
+    The model may ONLY restate numbers present in the prompt's evidence
+    block — it must not invent probabilities, returns, or catalysts.
+    """
+
+    summary: str = Field(
+        max_length=600,
+        description="2-3 sentence plain-language read of the decision. "
+                    "Restate only figures given in the evidence.",
+    )
+    supporting_evidence: list[str] = Field(
+        default_factory=list,
+        description="Bullets naming WHICH verified inputs support the "
+                    "direction (e.g. 'P(outperform)=0.71 above 0.62 gate').",
+    )
+    contradicting_evidence: list[str] = Field(
+        default_factory=list,
+        description="Verified inputs pulling the other way, if any.",
+    )
+    main_catalysts: list[str] = Field(
+        default_factory=list,
+        description="Only catalysts explicitly present in the evidence "
+                    "(news/regime/members). Empty list if none given.",
+    )
+    main_risks: list[str] = Field(
+        default_factory=list,
+        description="Risks derivable from the evidence: uncertainty band, "
+                    "member disagreement, abstain reasons, regime.",
+    )
+    invalidation_conditions: list[str] = Field(
+        default_factory=list,
+        description="What would flip the call, expressed via the given "
+                    "thresholds (e.g. 'P(out) falls below 0.62').",
+    )
+
+
 SCHEMAS = {
     "news_classification": NewsClassification,
     "event_extraction": EventExtraction,
     "filing_summary": FilingSummary,
+    "decision_narrative": DecisionNarrative,
 }

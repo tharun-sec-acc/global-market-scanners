@@ -1,7 +1,7 @@
 # HANDOFF — global-market-scanners / APEX
 
 **Audience**: the next LLM (or human) continuing this repo.
-**Last verified**: 267 tests passing, Python 3.14 venv, Windows/PowerShell.
+**Last verified**: 278 tests passing, Python 3.14 venv, Windows/PowerShell.
 **Read this first**, then `docs/RUNBOOK.md` (commands), `docs/METHODOLOGY.md`
 (quant rationale), `docs/KNOWN_LIMITATIONS.md` (numbered caveats 1–42).
 
@@ -30,12 +30,12 @@
 
 | Check | Result |
 |---|---|
-| `pytest tests/apex -q` | **267 passed, 1 skipped** |
+| `pytest tests/apex -q` | **278 passed, 1 skipped** |
 | `apex zoo-status` | 45 models registered, ~27 runnable, rest dep/stub-gated |
 | `apex decide -m US --horizon 20d` | live UP/DOWN/NEUTRAL/ABSTAIN snapshots persisted |
 | `apex source-status [--probe]` | 119-source audited catalogue |
 
-If tests drop below 267 or `zoo-status` runnable count drops, something
+If tests drop below 278 or `zoo-status` runnable count drops, something
 regressed — investigate before adding features.
 
 ## 2. What is DONE (verified working, don't rebuild)
@@ -94,6 +94,13 @@ regressed — investigate before adding features.
   GDELT/Google-News attention, asof-joined PIT.
 - `econometrics.py` — Hurst (R/S), ADF, KPSS, OU half-life, Ljung-Box;
   all return honest error dicts, never raise. `diagnose_series()` battery.
+- `research/explain.py` — §8 explanation engine: deterministic template
+  for EVERY row + optional Ollama narrative (top-N via `decide
+  --explain N`; `--no-llm` forces template). LLM sees only verified
+  decision fields; schema forbids invented numbers.
+- `research/drift.py` — §9 drift detection over `direction_evals`
+  history: accuracy/calibration/coverage/IC drift vs trailing baseline.
+  `apex drift -m US --horizon 20d`.
 - `docs/MODEL_INVENTORY.md` — honest §3 coverage audit: 43 zoo models,
   what runs, what's stubbed, priority gaps.
 
@@ -108,7 +115,7 @@ regressed — investigate before adding features.
 ### CLI surface (all tested/live-verified where noted)
 `report screens valuation risk forensics magic pit-panel search size
 stats-run quantile zoo-status zoo-train zoo-compare zoo-registry
-wf-eval ensemble-eval recommend decide decide-resolve alpha-search
+wf-eval ensemble-eval recommend decide decide-resolve drift alpha-search
 zoo-importance source-status alt-fetch backtest
 validate portfolio stress pairs options-via-API predict eval regime
 factor-xsec factors anomaly? event-study universe worker workers run
@@ -129,7 +136,7 @@ status api init-db ml-models eval-models llm-bench`
 | ~~Stacking/meta-learner~~ | **DONE** — `apex/ml/meta.py` (OOF stacking, logistic meta, disagreement stats) + `apex/research/decisions.py` unified engine + `direction_predictions`/`direction_evals` tables + `decide`/`decide-resolve` CLI | Meta trains on OOF only; UP/DOWN/NEUTRAL/ABSTAIN per horizon |
 | Learned ensemble weights / per-market model selection | **PARTIAL** — meta-model exists for `decide`; `recommend` still fixed DEFAULT_MODELS | Auto-select per market per task still open |
 | ~~DMA/BMA/regime-aware meta variants~~ | **DONE** — `dma_weights`, `bma_weights`/`bma_predict`, `regime_meta_weights`/`regime_predict` in `ml/meta.py`; `DirectionConfig.meta_method` dispatches in `decide_market` | Rank aggregation/LTR/correlation-aware selection still open |
-| Explanation depth (§D 20-field) | **PARTIAL** — evidence payload has probs/returns/uncertainty/families/regime/freshness/versions; LLM narrative not wired | `apex.ai.ollama` explains verified output only — never invents probs |
+| Explanation depth (§D 20-field) | **DONE pass 2** — `research/explain.py`: template for all rows + Ollama narrative top-N (`decide --explain`), evidence = verified fields only | LLM narrative quality unverified live (needs Ollama running) |
 | Ranking views §E | **PARTIAL** — 7 boards in decide payload (upside/downside/outperform/risk-adj/agreement/uncertainty/downside-risk); sector/mcap splits need fundamentals join | Universe = dataset limit, not full exchange |
 | External data programme | **DONE pass 2** — SEC XBRL/GDELT/WB/IMF/ECB/CFTC/OpenAlex/Crossref adapters live-verified; `--external` feature families wired into `build_dataset`; `docs/data_sources/SOURCE_STATUS.md` | Key-gated sources (FRED/EODHD/TwelveData) stubbed honestly — set env keys to activate |
 | Next.js frontend | large project, out of scope so far | Current UI = single HTML dashboard |
@@ -199,7 +206,7 @@ status api init-db ml-models eval-models llm-bench`
 ```powershell
 cd C:\Users\SI1107\fin\global-market-scanners
 $env:PYTHONUTF8='1'
-.\.venv\Scripts\python.exe -m pytest tests/apex -q      # expect 267
+.\.venv\Scripts\python.exe -m pytest tests/apex -q      # expect 278
 .\.venv\Scripts\python.exe -m apex zoo-status           # ~27 runnable
 .\.venv\Scripts\python.exe -m apex recommend -m US --top 3 --limit 30
 .\.venv\Scripts\python.exe -m apex wf-eval hgb_clf -m US --task C_outperform --splits 3

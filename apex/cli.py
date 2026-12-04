@@ -1275,11 +1275,17 @@ def quantile_cmd(market: str, horizon: str, symbol: str, limit: int,
               help="Meta-combiner: OOF logistic stack, DMA, or BMA")
 @click.option("--external", is_flag=True,
               help="Attach macro/COT/news-attention feature families")
+@click.option("--explain", "explain_n", type=int, default=0,
+              help="Attach §8 explanations to top-N decided rows "
+                   "(0=off; template always on when >0)")
+@click.option("--no-llm", is_flag=True,
+              help="Template explanations only, skip Ollama")
 @click.option("--no-persist", is_flag=True)
 def decide_cmd(market: str, horizon: str, models: str, limit: int,
                n_splits: int, train_size: int, test_size: int,
                up_p: float, down_p: float, meta_method: str,
-               external: bool, no_persist: bool) -> None:
+               external: bool, explain_n: int, no_llm: bool,
+               no_persist: bool) -> None:
     """Unified UP/DOWN/NEUTRAL/ABSTAIN decision per security+ horizon.
 
     The central product: OOF-stacked calibrated probabilities +
@@ -1301,6 +1307,30 @@ def decide_cmd(market: str, horizon: str, models: str, limit: int,
         market, horizon=horizon, models=names, limit=limit,
         n_splits=n_splits, train_size=train_size, test_size=test_size,
         config=cfg, persist=not no_persist, external=external)
+    if explain_n > 0 and "decisions" in out:
+        from apex.research import explain as explain_mod
+        out = explain_mod.explain_decisions(
+            out, top_n=explain_n, use_llm=not no_llm)
+    click.echo(json.dumps(out, indent=2, default=str))
+
+
+@cli.command("drift")
+@click.option("-m", "--market", default="US")
+@click.option("--horizon", default="20d")
+@click.option("--recent", type=int, default=3,
+              help="Recent eval snapshots in the drift window")
+@click.option("--baseline", type=int, default=10,
+              help="Prior eval snapshots as baseline")
+def drift_cmd(market: str, horizon: str, recent: int,
+              baseline: int) -> None:
+    """Model drift report — recent direction_evals vs trailing baseline."""
+    import json
+
+    from apex.research import drift as drift_mod
+
+    out = drift_mod.drift_report(
+        market, horizon, recent_windows=recent,
+        baseline_windows=baseline)
     click.echo(json.dumps(out, indent=2, default=str))
 
 
