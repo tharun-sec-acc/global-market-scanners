@@ -70,3 +70,5 @@ graphify-out/cache/stat-index.json
 data/
 backups/
 *.log
+
+catboost_info/
