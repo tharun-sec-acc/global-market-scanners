@@ -174,9 +174,13 @@ def decide_market(
                               limit=limit, external=external)
     if "error" in ds:
         return ds
+    # purged_cv → every row gets an OOF prediction from a model that
+    # never saw its fold (purged by label_span+embargo). Walk-forward's
+    # first-N folds would train members on ~train_size rows from the
+    # distant past and can yield single-class OOF in one-sided regimes.
     oof_res = meta_mod.member_oof_predictions(
-        ds, model_names, train_size=train_size, test_size=test_size,
-        n_splits=n_splits, embargo=horizon_days, label_span=horizon_days,
+        ds, model_names, splitter="purged_cv", n_splits=n_splits,
+        embargo=horizon_days, label_span=horizon_days,
         kind="classification")
     if "error" in oof_res:
         return {**oof_res, "stage": "oof"}
