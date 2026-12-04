@@ -180,7 +180,19 @@ ZOO: dict[str, dict[str, Any]] = {
     "catboost_clf": {
         "family": "tree", "kind": "classification",
         "deps": ["catboost"],
-        "factory": None, "note": "catboost not installed"},
+        "factory": lambda: __import__(
+            "catboost").CatBoostClassifier(
+                iterations=300, depth=6, learning_rate=0.05,
+                loss_function="Logloss", verbose=0, thread_count=4,
+                random_seed=42)},
+    "catboost_reg": {
+        "family": "tree", "kind": "regression",
+        "deps": ["catboost"],
+        "factory": lambda: __import__(
+            "catboost").CatBoostRegressor(
+                iterations=300, depth=6, learning_rate=0.05,
+                loss_function="RMSE", verbose=0, thread_count=4,
+                random_seed=42)},
     "iso_forest": {
         "family": "tree", "kind": "anomaly",
         "deps": ["sklearn"],
@@ -194,16 +206,55 @@ ZOO: dict[str, dict[str, Any]] = {
         "note": "pinball-loss quantile GBMs — apex.ml.quantile "
                 "(apex quantile); separate per-quantile fits",
         "factory": None},
-    # ---- deep learning (torch required) ----
+    # ---- deep learning (torch required; CPU-first wrappers in
+    # apex.ml.deep — same fit/predict/predict_proba harness) ----
     "mlp": {
         "family": "deep", "kind": "classification",
-        "deps": ["torch"], "factory": None,
-        "note": "PyTorch MLP — deps missing; needs feature scaling + "
-                "GPU/CPU training loop"},
+        "deps": ["torch"],
+        "factory": lambda: __import__(
+            "apex.ml.deep", fromlist=["TorchMLPClassifier"]
+        ).TorchMLPClassifier(epochs=40, hidden=64, random_state=42),
+        "note": "PyTorch MLP (CPU) — standardized features, BCE loss; "
+                "same walk-forward gates as tree models"},
+    "mlp_reg": {
+        "family": "deep", "kind": "regression",
+        "deps": ["torch"],
+        "factory": lambda: __import__(
+            "apex.ml.deep", fromlist=["TorchMLPRegressor"]
+        ).TorchMLPRegressor(epochs=40, hidden=64, random_state=42),
+        "note": "PyTorch MLP regressor (CPU)"},
+    "resmlp_clf": {
+        "family": "deep", "kind": "classification",
+        "deps": ["torch"],
+        "factory": lambda: __import__(
+            "apex.ml.deep", fromlist=["TorchResMLPClassifier"]
+        ).TorchResMLPClassifier(epochs=40, hidden=64, random_state=42),
+        "note": "residual MLP — skip connections; CPU"},
+    "resmlp_reg": {
+        "family": "deep", "kind": "regression",
+        "deps": ["torch"],
+        "factory": lambda: __import__(
+            "apex.ml.deep", fromlist=["TorchResMLPRegressor"]
+        ).TorchResMLPRegressor(epochs=40, hidden=64, random_state=42),
+        "note": "residual MLP regressor — CPU"},
     "lstm": {
         "family": "deep", "kind": "classification",
-        "deps": ["torch"], "factory": None,
-        "note": "seq model — needs panel→sequence reshaping"},
+        "deps": ["torch"],
+        "factory": lambda: __import__(
+            "apex.ml.deep", fromlist=["TorchLSTMClassifier"]
+        ).TorchLSTMClassifier(seq_len=10, n_features=5, hidden=32,
+                              epochs=30, random_state=42),
+        "note": "LSTM over flattened sequences — REQUIRES "
+                "datasets.flatten_sequences(seq_len=10, 5 feats)=50 "
+                "cols; errors honestly on flat panels"},
+    "lstm_reg": {
+        "family": "deep", "kind": "regression",
+        "deps": ["torch"],
+        "factory": lambda: __import__(
+            "apex.ml.deep", fromlist=["TorchLSTMRegressor"]
+        ).TorchLSTMRegressor(seq_len=10, n_features=5, hidden=32,
+                             epochs=30, random_state=42),
+        "note": "LSTM regressor — same sequence-dataset requirement"},
     "tcn": {
         "family": "deep", "kind": "classification",
         "deps": ["torch"], "factory": None,
@@ -229,12 +280,14 @@ ZOO: dict[str, dict[str, Any]] = {
     "chronos": {
         "family": "foundation", "kind": "forecasting",
         "deps": ["chronos"], "factory": None,
-        "note": "Amazon Chronos — Apache-2.0 weights; needs torch + "
-                "HF download; evaluate vs naive/GBM first"},
+        "note": "Amazon Chronos — adapter in apex.ml.foundation "
+                "(chronos_forecast/evaluate_foundation); univariate, "
+                "not a panel model; Apache-2.0 weights"},
     "timesfm": {
         "family": "foundation", "kind": "forecasting",
         "deps": ["timesfm"], "factory": None,
-        "note": "Google TimesFM — licence check required; deps missing"},
+        "note": "Google TimesFM — adapter pending; licence check "
+                "required at weight-download time"},
     # ---- graph ----
     "gcn": {
         "family": "graph", "kind": "classification",

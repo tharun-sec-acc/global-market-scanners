@@ -158,6 +158,27 @@ Useful endpoints (all GET unless noted):
 .\.venv\Scripts\python.exe -m apex zoo-importance hgb_clf -m US \
     --task C_outperform --limit 40 --repeats 5
 
+# deep learning (torch 2.15 CPU installed) — same harness as trees
+.\.venv\Scripts\python.exe -m apex zoo-train mlp -m US --task C_outperform
+.\.venv\Scripts\python.exe -m apex zoo-train resmlp_clf -m US --task C_outperform
+.\.venv\Scripts\python.exe -m apex zoo-train catboost_clf -m US --task C_outperform
+# LSTM/seq models need --sequence 'len:feat1,feat2,...' (lag-major flatten)
+.\.venv\Scripts\python.exe -m apex zoo-train lstm -m US --task C_outperform \
+    --sequence "10:ret_1d,rv_21d,rvol_20d,dist_sma50,mom_12_1"
+.\.venv\Scripts\python.exe -m apex wf-eval lstm -m US --task C_outperform \
+    --sequence "10:ret_1d,rv_21d,rvol_20d,dist_sma50,mom_12_1" --splits 3
+
+# GMM regime model (HMM alternative while hmmlearn lacks cp314 wheel)
+.\.venv\Scripts\python.exe -m apex stats-run MSFT --model gmm
+
+# foundation models — Chronos (installed) + TimesFM (installed)
+.\.venv\Scripts\python.exe -m apex foundation-eval MSFT -m US \
+    --horizon 10 --windows 3 --returns
+.\.venv\Scripts\python.exe -m apex foundation-eval MSFT --model timesfm-2.5-200m \
+    --horizon 10 --windows 2 --returns
+# rolling-origin eval vs naive + drift baselines; first run downloads
+# HF weights (~200MB); forecast != BUY signal
+
 # canonical contracts — feature registry / experiment log / alpha lifecycle
 .\.venv\Scripts\python.exe -m apex features-registry --register   # upsert defs
 .\.venv\Scripts\python.exe -m apex features-registry              # list 35 feats

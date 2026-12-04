@@ -178,7 +178,92 @@ def build_dataset(
     return out
 
 
+def flatten_sequences(
+    dataset: dict[str, Any],
+    *,
+    seq_len: int = 10,
+    seq_features: list[str] | None = None,
+) -> dict[str, Any]:
+    """Convert a panel dataset into lag-major flattened sequences.
+
+    For every (symbol, date) row, emits ``seq_len * k`` columns ordered
+    lag-major: ``{feat}#L0, {feat}#L1, ...`` per feature — i.e. columns
+    are grouped by lag first, so a (n, seq_len*k) array reshapes cleanly
+    to (n, seq_len, k) for ``deep.TorchLSTM*``.
+
+    Rows without a full ``seq_len`` history per symbol are dropped.
+    """
+    Xdf, ydf = dataset.get("X"), dataset.get("y")
+    if Xdf is None or ydf is None or Xdf.empty:
+        return {"error": "empty dataset"}
+    feats = seq_features or [
+        c for c in dataset.get("feature_names", Xdf.columns)
+        if c not in ("date", "symbol")]
+    feats = [f for f in feats if f in Xdf.columns]
+    if not feats:
+        return {"error": "no sequence features available"}
+    if seq_len < 2:
+        return {"error": "seq_len must be >= 2"}
+
+    ycol = [c for c in ydf.columns if c not in ("date", "symbol")]
+    if not ycol:
+        return {"error": "no label column in y"}
+    ycol = ycol[0]
+
+    merged = Xdf.merge(
+        ydf[["date", "symbol", ycol]].rename(columns={ycol: "__y__"}),
+        on=["date", "symbol"], how="inner")
+    if merged.empty:
+        return {"error": "no aligned (date,symbol) rows"}
+    merged["date"] = pd.to_datetime(merged["date"])
+    merged = merged.sort_values(["symbol", "date"]).reset_index(drop=True)
+
+    out_rows = []
+    y_rows = []
+    meta_rows = []
+    for _sym, g in merged.groupby("symbol", sort=False):
+        g = g.reset_index(drop=True)
+        if len(g) < seq_len:
+            continue
+        arr = g[feats].to_numpy(dtype=float)
+        for i in range(seq_len - 1, len(g)):
+            # lag-major: for lag l, all k features (oldest lag first? we
+            # use lag l = seq_len-1-i so L0 = most recent)
+            row = {}
+            for l in range(seq_len):
+                src = i - (seq_len - 1 - l)  # l=seq_len-1 -> current
+                for j, f in enumerate(feats):
+                    row[f"{f}#L{l}"] = arr[src, j]
+            out_rows.append(row)
+            y_rows.append(g.iloc[i]["__y__"])
+            meta_rows.append({"date": g.iloc[i]["date"],
+                              "symbol": _sym})
+
+    if not out_rows:
+        return {"error": "no rows with full sequence history"}
+    Xnew = pd.DataFrame(out_rows)
+    Xnew.insert(0, "symbol", [m["symbol"] for m in meta_rows])
+    Xnew.insert(0, "date", [m["date"] for m in meta_rows])
+    ynew = pd.DataFrame({"date": [m["date"] for m in meta_rows],
+                         "symbol": [m["symbol"] for m in meta_rows],
+                         "y": y_rows})
+    return {
+        "task": dataset.get("task"), "market": dataset.get("market"),
+        "horizon": dataset.get("horizon"),
+        "n_rows": int(len(Xnew)),
+        "n_symbols": int(Xnew["symbol"].nunique()),
+        "feature_names": [f"{f}#L{l}" for l in range(seq_len)
+                          for f in feats],
+        "seq_len": seq_len, "seq_base_features": feats,
+        "date_range": [str(pd.Timestamp(Xnew["date"].min()).date()),
+                       str(pd.Timestamp(Xnew["date"].max()).date())],
+        "X": Xnew, "y": ynew,
+        "meta": {**(dataset.get("meta") or {}),
+                 "sequence": {"seq_len": seq_len, "features": feats}},
+    }
+
+
 __all__ = [
     "load_universe_frames", "close_panel", "benchmark_series",
-    "build_dataset",
+    "build_dataset", "flatten_sequences",
 ]

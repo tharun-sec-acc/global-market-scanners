@@ -274,10 +274,73 @@ def run_hmm(df: pd.DataFrame, *, n_states: int = 2, horizon: int = 20,
         return {"error": f"{type(exc).__name__}: {str(exc)[:200]}"}
 
 
+def run_gmm(df: pd.DataFrame, *, n_states: int = 2,
+            horizon: int = 20, window: int | None = None
+            ) -> dict[str, Any]:
+    """Gaussian-mixture regime clustering on (return, |return|).
+
+    Honest alternative to HMM while hmmlearn is unavailable: a GMM
+    captures *contemporaneous* regime structure but has NO temporal
+    transition model — regime persistence must be estimated separately
+    (we report empirical stay-probabilities instead).
+    """
+    try:
+        from sklearn.mixture import GaussianMixture
+    except ImportError:
+        return {"error": "sklearn not installed"}
+    d = _frame(df)
+    ret = _returns(d)
+    if window:
+        ret = ret.iloc[-window:]
+    if not _ok(ret):
+        return {"error": f"need >={MIN_BARS} clean returns"}
+    X = np.column_stack([ret.values, np.abs(ret.values)])
+    try:
+        gm = GaussianMixture(n_components=n_states, covariance_type="diag",
+                             n_init=3, random_state=42,
+                             max_iter=200).fit(X)
+        states = gm.predict(X)
+        cur = int(states[-1])
+        means = gm.means_[:, 0]
+        vols = np.sqrt(np.asarray(gm.covariances_)[:, 0])
+        order = np.argsort(means)
+        names = {int(order[0]): "low/negative drift",
+                 int(order[-1]): "high drift"}
+        for i in range(len(order)):
+            names.setdefault(int(order[i]), f"state {i}")
+        # empirical persistence: P(stay) per state
+        stay = {}
+        for i in range(n_states):
+            seq = states == i
+            if seq.sum() > 1:
+                trans = np.mean(states[1:][seq[:-1]] == i) \
+                    if seq[:-1].any() else None
+                stay[int(i)] = round(float(trans), 3) \
+                    if trans is not None else None
+        return {
+            "model": "gaussian_mixture_regime",
+            "n_states": n_states, "n_obs": int(len(ret)),
+            "current_state": cur,
+            "current_regime": names.get(cur, f"state {cur}"),
+            "state_means_ret": {int(i): round(float(means[i]), 6)
+                                for i in range(n_states)},
+            "state_vols_ret": {int(i): round(float(vols[i]), 6)
+                               for i in range(n_states)},
+            "empirical_stay_prob": stay,
+            "weights": [round(float(w), 4) for w in gm.weights_],
+            "horizon": horizon,
+            "note": ("GMM regime clustering — no temporal transition "
+                     "model (unlike HMM); stay-probs are empirical "
+                     "frequencies, not structural persistence"),
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {"error": f"{type(exc).__name__}: {str(exc)[:200]}"}
+
+
 RUNNERS = {"arima": run_arima, "sarima": lambda df, **kw: run_arima(
     df, seasonal=(1, 0, 1, 5), **kw), "garch": run_garch,
     "egarch": lambda df, **kw: run_garch(df, model="EGARCH", **kw),
-    "kalman": run_kalman, "hmm": run_hmm}
+    "kalman": run_kalman, "hmm": run_hmm, "gmm": run_gmm}
 
 
 def run_series(df: pd.DataFrame, model: str, **kw) -> dict[str, Any]:
@@ -290,4 +353,4 @@ def run_series(df: pd.DataFrame, model: str, **kw) -> dict[str, Any]:
 
 
 __all__ = ["run_arima", "run_garch", "run_kalman", "run_hmm",
-           "run_series", "RUNNERS"]
+           "run_gmm", "run_series", "RUNNERS"]

@@ -108,10 +108,10 @@ status api init-db ml-models eval-models llm-bench`
 
 | Item | Blocker | Notes |
 |---|---|---|
-| Deep learning family (MLP/LSTM/GRU/TCN/TFT/PatchTST/N-BEATS/DeepAR…) | **torch missing** — no cp314 wheel on this box | 7 zoo entries stubbed; need torch install decision (~2.5GB) + training loops + same walk-forward validation |
-| Time-series foundation models (Chronos, TimesFM) | torch + model weights + **licence check** | Evaluate vs naive/statistical/tree baselines; forecast ≠ BUY signal |
-| Graph models (GCN/GraphSAGE), RL (PPO/A2C) | torch/sbx deps + **relationship data** we don't have | Graph needs supplier/customer/ownership data; RL is allocation research only, never live trading |
-| CatBoost, hmmlearn | no cp314 wheels (hmmlearn source build fails) | Runners exist; activate when wheels land |
+| Deep learning family | **PARTIAL** — torch 2.15.0+cpu + catboost installed; `apex/ml/deep.py` MLP/ResMLP/LSTM runnable through the same harness; TCN/transformer/patchtst/nbeats/deepar still stubs (need seq-native archs) | LSTM needs `--sequence` flattened data |
+| Time-series foundation models | **PARTIAL** — chronos-forecasting + timesfm installed; `apex/ml/foundation.py` adapters + `foundation-eval` CLI verified live on Chronos; TimesFM adapter written, unverified | Univariate only; forecast ≠ ranking signal; weights auto-download from HF |
+| Graph models (GCN/GraphSAGE), RL (PPO/A2C) | torch now present; still need torch_geometric/stable_baselines3 + **relationship data** / env specs | Graph needs supplier/customer/ownership data; RL is allocation research only, never live trading |
+| CatBoost, hmmlearn | catboost **installed + runnable**; hmmlearn still no cp314 wheel — `gmm` regime runner added as honest alternative | — |
 | Fiscal-period PIT fundamentals | needs statement-level `filed_at` (EDGAR companyfacts parse) | Snapshot-level PIT exists; accrues via worker runs |
 | Survivorship-free universe, delisted securities, SME (India) | **data source absent** | yfinance doesn't serve delisted history reliably |
 | Financial NLP embeddings / knowledge graph | embedding model decision + relation data | Lexical `search` is the shipped interim |

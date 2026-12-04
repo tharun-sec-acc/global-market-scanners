@@ -935,6 +935,21 @@ def search_cmd(query: str, limit: int) -> None:
     click.echo(json.dumps(out, indent=2, default=str))
 
 
+def _maybe_flatten(ds: dict, sequence: str) -> dict:
+    """Apply datasets.flatten_sequences when --sequence 'L:f1,f2,...'."""
+    if not sequence:
+        return ds
+    try:
+        left, feats = sequence.split(":", 1)
+        seq_len = int(left.strip())
+        feat_list = [f.strip() for f in feats.split(",") if f.strip()]
+    except ValueError:
+        return {"error": "--sequence must be 'seq_len:feat1,feat2,...'"}
+    from apex.ml import datasets as ds_mod
+    return ds_mod.flatten_sequences(ds, seq_len=seq_len,
+                                    seq_features=feat_list)
+
+
 @cli.command("zoo-status")
 def zoo_status_cmd() -> None:
     """Model-zoo capability map: runnable vs stubbed per family."""
@@ -953,8 +968,11 @@ def zoo_status_cmd() -> None:
 @click.option("--horizon", default="20d")
 @click.option("--limit", type=int, default=40)
 @click.option("--symbols", default="")
+@click.option("--sequence", default="",
+              help="e.g. '10:ret_1d,rv_21d,rvol_20d,dist_sma50,mom_12_1' "
+                   "— flatten to lag-major seq for LSTM/seq models")
 def zoo_train_cmd(model: str, market: str, task: str, horizon: str,
-                  limit: int, symbols: str) -> None:
+                  limit: int, symbols: str, sequence: str) -> None:
     """Build a dataset and train+eval one zoo model end-to-end."""
     import json
 
@@ -965,6 +983,10 @@ def zoo_train_cmd(model: str, market: str, task: str, horizon: str,
         or None
     ds = ds_mod.build_dataset(market, task, horizon=horizon, symbols=syms,
                               limit=limit)
+    if "error" in ds:
+        click.echo(json.dumps(ds))
+        sys.exit(2)
+    ds = _maybe_flatten(ds, sequence)
     if "error" in ds:
         click.echo(json.dumps(ds))
         sys.exit(2)
@@ -1048,9 +1070,11 @@ def zoo_registry_cmd(status: str) -> None:
 @click.option("--test", type=int, default=120)
 @click.option("--splits", type=int, default=5)
 @click.option("--limit", type=int, default=40)
+@click.option("--sequence", default="",
+              help="e.g. '10:ret_1d,rv_21d,rvol_20d,dist_sma50,mom_12_1'")
 def wf_eval_cmd(model: str, market: str, task: str, horizon: str,
                 splitter: str, train: int, test: int, splits: int,
-                limit: int) -> None:
+                limit: int, sequence: str) -> None:
     """Walk-forward / purged-CV evaluation of one zoo model."""
     import json
 
@@ -1058,6 +1082,10 @@ def wf_eval_cmd(model: str, market: str, task: str, horizon: str,
     from apex.ml import walkforward as wf_mod
 
     ds = ds_mod.build_dataset(market, task, horizon=horizon, limit=limit)
+    if "error" in ds:
+        click.echo(json.dumps(ds))
+        sys.exit(2)
+    ds = _maybe_flatten(ds, sequence)
     if "error" in ds:
         click.echo(json.dumps(ds))
         sys.exit(2)
@@ -1174,7 +1202,7 @@ def _load_bars(country: str, sym: str):
 @click.option("-m", "--market", default="US")
 @click.option("--model", default="arima",
               type=click.Choice(["arima", "sarima", "garch", "egarch",
-                                 "kalman", "hmm"]))
+                                 "kalman", "hmm", "gmm"]))
 @click.option("--horizon", type=int, default=20)
 @click.option("--window", type=int, default=0, help="0 = all stored")
 def stats_run_cmd(symbol: str, market: str, model: str, horizon: int,
@@ -1354,6 +1382,40 @@ def alphas_cmd(advance: str, to: str, notes: str, limit: int) -> None:
             "status": r.status, "source": r.source, "market": r.market,
             "metrics": r.metrics, "updated_at": str(r.updated_at)}
             for r in rows], indent=2, default=str))
+
+
+@cli.command("foundation-eval")
+@click.argument("symbol")
+@click.option("-m", "--market", default="US")
+@click.option("--model", default="amazon/chronos-t5-small")
+@click.option("--horizon", type=int, default=20)
+@click.option("--windows", type=int, default=3)
+@click.option("--returns", is_flag=True,
+              help="Forecast log returns instead of price levels")
+def foundation_eval_cmd(symbol: str, market: str, model: str,
+                        horizon: int, windows: int, returns: bool) -> None:
+    """Foundation-model forecast eval vs naive/drift baselines."""
+    import json
+
+    import numpy as np
+
+    from apex.ml import foundation as fmod
+
+    country = "IN" if market.lower() in {"india", "in"} else "US"
+    df = _load_bars(country, symbol)
+    if df.empty:
+        click.echo(json.dumps({"error": f"no bars for {symbol}"}))
+        sys.exit(2)
+    close = df["close"].astype(float)
+    series = np.log(close / close.shift(1)).dropna() if returns \
+        else close
+    out = fmod.evaluate_foundation(series, prediction_length=horizon,
+                                   model_id=model,
+                                   n_eval_windows=windows)
+    out["symbol"] = symbol
+    out["market"] = country
+    out["series"] = "log_returns" if returns else "price_level"
+    click.echo(json.dumps(out, indent=2, default=str))
 
 
 @cli.command("api")

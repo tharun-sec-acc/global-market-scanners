@@ -171,9 +171,9 @@ def test_zoo_status_shape():
 def test_get_model_guards():
     with pytest.raises(KeyError):
         zoo.get_model("nonexistent_model")
-    # stub models raise RuntimeError
+    # stub models raise RuntimeError (tcn still unimplemented)
     with pytest.raises(RuntimeError):
-        zoo.get_model("mlp")
+        zoo.get_model("tcn")
 
 
 def _synthetic_dataset(n=400, k=6, seed=2):

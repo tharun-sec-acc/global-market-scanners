@@ -312,3 +312,20 @@ Ordered roughly by impact.
     top-N picks (not full cross-section), ensemble_predictions cover
     predict_latest top-50 only, and no scheduled job yet writes them
     daily — run `apex recommend` (or wire a worker) to accrue history.
+
+44. **Deep family is CPU-real but shallow.** torch 2.15.0+cpu installed;
+    apex.ml.deep provides MLP/ResMLP/LSTM wrappers (sklearn-compatible,
+    same walk-forward gates). LSTM requires --sequence flattened data.
+    TCN/transformer_ts/patchtst/nbeats/deepar remain stubs — they need
+    sequence-native architectures, not just wrappers.
+
+45. **Foundation eval is univariate-only.** apex.ml.foundation runs
+    Chronos (verified live on MSFT returns) and TimesFM adapters with
+    rolling-origin eval vs naive/drift. Results validate the forecast
+    pipeline, NOT stock selection — a good return forecast does not
+    make a ranking model.
+
+46. **CatBoost installed** (1.2.10) — catboost_clf/reg runnable.
+    Graph (GCN/GraphSAGE) and RL (PPO/A2C) remain stubs: torch is now
+    present but they still need torch_geometric/stable_baselines3 plus
+    relationship data / env specs that don't exist yet.
