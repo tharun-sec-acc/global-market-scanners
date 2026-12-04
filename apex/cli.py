@@ -1992,6 +1992,66 @@ def evidence_summary_cmd(market: str, days: int) -> None:
     }, indent=2, default=str))
 
 
+@cli.command("investigate")
+@click.argument("query")
+@click.option("-k", "--kind", default="user",
+              type=click.Choice(["company", "market", "event", "anomaly",
+                                 "institutional", "user"]))
+@click.option("-m", "--market", default="IN")
+@click.option("--symbol", default=None,
+              help="Skip entity resolution; use this symbol directly")
+@click.option("--max-seconds", type=int, default=120)
+@click.option("--json", "as_json", is_flag=True,
+              help="Emit the full investigation payload as JSON")
+def investigate_cmd(query: str, kind: str, market: str, symbol: str | None,
+                    max_seconds: int, as_json: bool) -> None:
+    """Run a budgeted intelligence investigation (orchestrator)."""
+    import json
+
+    from apex.orchestrator.orchestrator import InvestigationBudget, \
+        run_investigation
+
+    out = run_investigation(
+        kind, query, market=market, symbol=symbol,
+        budget=InvestigationBudget(max_seconds=max_seconds))
+    if as_json:
+        click.echo(json.dumps(out, indent=2, default=str))
+        return
+    click.echo(f"investigation {out.get('investigation_id')} "
+               f"[{out.get('status')}] kind={kind} query={query!r}")
+    for f in out.get("findings", []):
+        mark = "ok  " if f.get("ok") else "FAIL"
+        click.echo(f"  [{mark}] {f.get('capability')}: "
+                   f"{f.get('summary') or f.get('error') or ''}")
+    click.echo(f"tasks={out.get('n_tasks')} failed={out.get('n_failed')} "
+               f"elapsed={out.get('elapsed_s')}s")
+    click.echo(f"inspect: python -m apex evidence investigation "
+               f"{out.get('investigation_id')}")
+
+
+@cli.command("event-stats")
+@click.option("-m", "--market", default="IN")
+@click.option("--horizon", type=int, default=10)
+@click.option("--lookback", type=int, default=270)
+@click.option("--recompute", is_flag=True,
+              help="Recompute stats from stored events + prices first")
+def event_stats_cmd(market: str, horizon: int, lookback: int,
+                    recompute: bool) -> None:
+    """Measured post-event abnormal returns per event type."""
+    import json
+
+    from apex.intelligence.event_stats import (compute_market_stats,
+                                               latest_stats)
+
+    if recompute:
+        r = compute_market_stats(market.upper(), horizon_days=horizon,
+                                 lookback_days=lookback)
+        click.echo(f"recomputed: {json.dumps(r, default=str)}")
+    out = latest_stats(market.upper(), horizon_days=horizon,
+                       lookback_days=lookback)
+    click.echo(json.dumps(out, indent=2, default=str))
+
+
 @cli.command("api")
 @click.option("--host", default="127.0.0.1")
 @click.option("--port", type=int, default=8700)

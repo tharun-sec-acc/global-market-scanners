@@ -188,3 +188,24 @@ def test_events_measured_capability():
     assert "insider_buy" in res.output["market_usable_types"]
     res2 = cap.run({})
     assert not res2.ok and "symbol required" in res2.error
+
+
+def test_cli_event_stats_and_investigate():
+    from click.testing import CliRunner
+    from apex.cli import cli
+
+    r = CliRunner().invoke(cli, ["event-stats", "-m", "IN",
+                                 "--horizon", "10", "--lookback", "270"])
+    assert r.exit_code == 0, r.output
+    import json as _json
+    out = _json.loads(r.output)
+    assert out["market"] == "IN" and "stats" in out
+
+    # unresolvable symbol → symbol-needing steps skip, plan still runs
+    r2 = CliRunner().invoke(
+        cli, ["investigate", "ZZZNOSUCHSYM", "-k", "user", "-m", "IN",
+              "--max-seconds", "30", "--json"])
+    assert r2.exit_code == 0, r2.output
+    inv = _json.loads(r2.output)
+    assert inv["kind"] == "user" and "findings" in inv
+    assert inv["entities"]["symbol"] is None

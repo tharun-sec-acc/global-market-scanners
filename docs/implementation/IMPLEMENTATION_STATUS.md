@@ -1,6 +1,6 @@
 # IMPLEMENTATION STATUS — global-market-scanners / APEX
 
-**Last verified**: 324 tests passing, 2 skipped (Python 3.14 venv,
+**Last verified**: 373 tests passing, 2 skipped (Python 3.14 venv,
 Windows/PowerShell). **Git**: see `git log`; ~20 commits ahead of
 `origin/main` at time of writing.
 **Companion docs**: `FINAL_GAP_AUDIT.md`, `REMAINING_WORK.md`,
@@ -29,7 +29,7 @@ Status legend: ✅ working & tested · 🟡 partial · ❌ missing ·
 | Feature factory | ✅ | `ml/features.py` — 54 causal features, 5 blocks, no-lookahead verified |
 | Fundamental quality | 🟡 | Piotroski/Greenblatt/forensics + `fund_by_symbol` bridge (US XBRL) |
 | Growth inflection | 🟡 | ranking board exists; dedicated inflection labels thin |
-| Governance | ❌ | no pledge/insider/RPT data source for either market |
+| Governance | 🟡 | IN: PIT Reg-7 insider trades (XBRL) + promoter pledge monitor → events + `PledgeSnapshot` ✅; US insider/Form-4 and RPT data absent |
 | Sector & macro regime | ✅ | regime detection + `by_regime` accountability slices |
 | Statistical models | ✅ | ARIMA/SARIMA/GARCH/EGARCH/Kalman/HMM/GMM/OU battery (`ml/statistical.py`, `econometrics.py`) |
 | Classical ML | ✅ | zoo registry (~46 models, ~28 runnable) |
@@ -73,6 +73,8 @@ Status legend: ✅ working & tested · 🟡 partial · ❌ missing ·
 | Graph intelligence | ❌ | no relationship data |
 | Alpha discovery | ✅ | `ml/alphasearch.py` bounded screen + multiple-testing correction |
 | LTR | ✅ | `lgbm_rank` LambdaRank, per-date groups |
+| Intelligence orchestrator | ✅ | `orchestrator/` — executable capabilities, budgeted persisted investigations, adaptive follow-ups; `apex investigate` + `/api/investigations` |
+| Event-outcome stats | 🟡 | `intelligence/event_stats.py` + weekly worker — per-type post-event CARs persisted w/ usable flag; attached to `decide()` as evidence context only (directional use awaits ablation) |
 
 ## Data coverage (honest)
 

@@ -193,15 +193,37 @@ def _intel_summary(inputs: dict) -> CapabilityResult:
 
 
 def _price_stats(inputs: dict) -> CapabilityResult:
+    import pandas as pd
     from apex.analysis import prices as price_store
     cid = "prices.summary"
     sym = (inputs.get("symbol") or "").upper()
     mkt = (inputs.get("market") or "IN").upper()
     if not sym:
         return CapabilityResult(cid, False, error="symbol required")
-    df = price_store.load(mkt, sym)
-    if df is None or df.empty:
-        df = price_store.load(mkt, sym.split(".")[0])
+    # price store is keyed by yfinance symbol (RELIANCE.NS) — resolve
+    # via the security master before falling back to bare forms
+    candidates = [sym]
+    try:
+        from sqlalchemy import select
+        from apex.db import SessionLocal
+        from apex.models import Security
+        with SessionLocal() as s:
+            sec = s.execute(select(Security).where(
+                Security.country == mkt,
+                Security.symbol == sym.split(".")[0])).scalars().first()
+            if sec is not None and sec.yf_symbol != sym:
+                candidates.insert(0, sec.yf_symbol)
+    except Exception:  # noqa: BLE001
+        pass
+    for cand in (sym, sym.split(".")[0], f"{sym.split('.')[0]}.NS",
+                 f"{sym.split('.')[0]}.BO"):
+        if cand not in candidates:
+            candidates.append(cand)
+    df = pd.DataFrame()
+    for cand in candidates:
+        df = price_store.load(mkt, cand)
+        if df is not None and not df.empty:
+            break
     if df is None or df.empty:
         return CapabilityResult(
             cid, True, output={"symbol": sym, "bars": 0},

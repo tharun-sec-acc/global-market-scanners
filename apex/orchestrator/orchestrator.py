@@ -157,8 +157,9 @@ def plan_investigation(kind: str, query: str, *,
         if step.get("needs_symbol") and not sym:
             if step.get("optional"):
                 continue
-            plan.append({**step, "skipped_reason":
-                         "no symbol resolved"})
+            plan.append({"seq": i, "capability_id": step["cap"],
+                         "inputs": {"market": mkt},
+                         "skipped_reason": "no symbol resolved"})
             continue
         inputs = {"market": mkt}
         if sym:

@@ -150,8 +150,17 @@ def compute_market_stats(
         ).all()
 
         bench_sym = BENCH.get(country)
-        bench_ret = _returns(_load_frame(country, bench_sym)) \
-            if bench_sym else pd.Series(dtype=float)
+        bench_df = _load_frame(country, bench_sym) if bench_sym \
+            else pd.DataFrame()
+        if bench_df.empty and bench_sym:
+            # same fallback as ml.datasets.benchmark_series — fetch once
+            # and persist so later runs (and decide()) reuse it
+            try:
+                bench_df = _fetch_and_save(country, bench_sym)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("bench_fetch_failed", bench=bench_sym,
+                            error=str(exc)[:200])
+        bench_ret = _returns(bench_df)
 
         # group: (event_type, yf_symbol) -> list[(event_dt, materiality)]
         grouped: dict[tuple[str, str], list[tuple]] = defaultdict(list)
@@ -266,6 +275,15 @@ def compute_market_stats(
 def _load_frame(country: str, symbol: str) -> pd.DataFrame:
     from apex.analysis import prices as price_store
     return price_store.load(country, symbol)
+
+
+def _fetch_and_save(country: str, symbol: str) -> pd.DataFrame:
+    """Fetch benchmark bars via yfinance and persist to the price store."""
+    from apex.analysis import prices as price_store
+    df = price_store.fetch_yf(symbol, period="5y")
+    if not df.empty:
+        price_store.save(country, symbol, df)
+    return df
 
 
 def latest_stats(country: str, *, horizon_days: int = 10,

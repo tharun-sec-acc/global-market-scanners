@@ -17,14 +17,15 @@ from apex.cli import cli  # noqa: E402
 from apex.db import SessionLocal, init_db  # noqa: E402
 from apex.intelligence.ownership import _emit_event  # noqa: E402
 from apex.models import (AssetType, EventType, Investigation,  # noqa: E402
-                         InvestigationStatus, ListingStatus, Security,
-                         Segment)
+                         InvestigationStatus, InvestigationTask,
+                         ListingStatus, Security, Segment)
 
 
 @pytest.fixture(autouse=True)
 def _db():
     init_db()
     with SessionLocal() as s:
+        s.query(InvestigationTask).delete()
         s.query(Investigation).delete()
         s.commit()
     yield

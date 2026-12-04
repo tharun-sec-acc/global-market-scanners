@@ -1,7 +1,7 @@
 ﻿# HANDOFF â€” global-market-scanners / APEX
 
 **Audience**: the next LLM (or human) continuing this repo.
-**Last verified**: 324 tests passing, 2 skipped, Python 3.14 venv, Windows/PowerShell.
+**Last verified**: 373 tests passing, 2 skipped, Python 3.14 venv, Windows/PowerShell.
 **Read this first**, then `docs/RUNBOOK.md` (commands), `docs/METHODOLOGY.md`
 (quant rationale), `docs/KNOWN_LIMITATIONS.md` (numbered caveats 1â€“42).
 
@@ -31,12 +31,12 @@
 
 | Check | Result |
 |---|---|
-| `pytest tests/apex -q` | **324 passed, 2 skipped** |
+| `pytest tests/apex -q` | **373 passed, 2 skipped** |
 | `apex zoo-status` | ~46 models registered, ~28 runnable, rest dep/stub-gated |
 | `apex decide -m US --horizon 20d` | live UP/DOWN/NEUTRAL/ABSTAIN snapshots persisted |
 | `apex source-status [--probe]` | 119-source audited catalogue |
 
-If tests drop below 324 or `zoo-status` runnable count drops, something
+If tests drop below 373 or `zoo-status` runnable count drops, something
 regressed â€” investigate before adding features.
 
 ## 2. What is DONE (verified working, don't rebuild)
@@ -133,6 +133,31 @@ regressed â€” investigate before adding features.
 - `docs/MODEL_INVENTORY.md` â€” honest Â§3 coverage audit: runnable vs
   stubbed, priority gaps.
 
+### Intelligence layer (`apex/intelligence/`, `apex/orchestrator/`)
+- `insider.py` + `connectors/india_filings.py` — **PIT Reg-7 XBRL**
+  insider/pledge intelligence: `corporates-pit-gg` filing list →
+  per-filing XBRL facts (`nsearchives.nseindia.in`, cookie-warmed
+  session) → normalized transaction legs → `INSIDER_*`/`PROMOTER_*`/
+  `SHARE_PLEDGE` events (deduped). NOTE: legacy `corporates-pit` JSON
+  endpoint is frozen — do not use. `corporates-pledgedata` →
+  `PledgeSnapshot` + `PLEDGE_REDUCTION` events (exact-name symbol
+  resolution only, never guessed).
+- `ir.py` + `workers/ir.py` — IR/newsroom source registry (`IrSource`)
+  + RSS/HTML crawler → `NewsItem`s.
+- `ownership.py` + `workers/ownership.py` — shareholding snapshots,
+  bulk/block deals, FII/DII, insider+pledge ingest (daily).
+- `event_stats.py` + `workers/event_stats.py` — weekly per-EventType
+  market-adjusted post-event CARs → `EventTypeStats` (`usable` flag:
+  min-n + window coverage). Attached to `decide()` rows as
+  `event_context` — **evidence only, never a direction vote** until
+  ablation proves value.
+- `orchestrator/` — executable `Capability` registry (10 caps incl.
+  `events.measured`), rule-based planner, `InvestigationBudget`,
+  adaptive follow-ups, persisted `Investigation`/`InvestigationTask`.
+  CLI `apex investigate "<query>" -k company`; API `/api/investigations`.
+- `apex evidence` CLI — provenance inspection (`summary|symbol|event|
+  investigation`).
+
 ### Product layer (`apex/research/`)
 - `recommender.py` â€” `recommend_market()`: ranked picks per market with
   ensemble score, per-member probabilities, price/ATR, fundamentals,
@@ -148,7 +173,8 @@ wf-eval ensemble-eval recommend decide decide-resolve briefing drift alpha-searc
 zoo-importance portfolio-build alpha-health source-status alt-fetch backtest
 validate portfolio stress pairs options-via-API predict eval regime
 factor-xsec factors anomaly? event-study universe worker workers run
-status api init-db ml-models eval-models llm-bench`
+status api init-db ml-models eval-models llm-bench evidence investigate
+event-stats`
 
 ## 3. What is PENDING (with blocker type)
 
@@ -156,7 +182,7 @@ status api init-db ml-models eval-models llm-bench`
 |---|---|---|
 | **Audit docs** | **DONE** — `docs/implementation/{FINAL_GAP_AUDIT,REMAINING_WORK,IMPLEMENTATION_STATUS}.md` + `docs/architecture/FINAL_TARGET_ARCHITECTURE.md` | Ordered P0→P4 backlog in REMAINING_WORK |
 | Survivorship-free universe / delisted securities | **data source absent** | Biggest P0 gap — all backtests currently biased; yfinance doesn't serve delisted history |
-| India XBRL / governance data | **data source absent** | MCA/BSE filings; data.gov.in needs OGD key; no pledge/insider/RPT feeds |
+| India XBRL fundamentals / RPT / US Form-4 | **partial** | PIT Reg-7 insider+pledge DONE (XBRL); fundamentals XBRL, RPT, US insider still absent |
 | Policy-level backtest (§11) | implementable | Evaluate briefing *policy* vs momentum/factor/random baselines + no-abstention variant; rec-days vs no-rec-days |
 | Briefing dashboard page + notifications | implementable | Snapshot persists; no UI/notification publish yet |
 | TESTSYM1 pollution in `data/apex.db` | cleanup | Test fixture rows leaked pre-isolation; gates exclude them but rows should be deleted |
@@ -243,7 +269,7 @@ status api init-db ml-models eval-models llm-bench`
 ```powershell
 cd C:\Users\SI1107\fin\global-market-scanners
 $env:PYTHONUTF8='1'
-.\.venv\Scripts\python.exe -m pytest tests/apex -q      # expect 324
+.\.venv\Scripts\python.exe -m pytest tests/apex -q      # expect 373
 .\.venv\Scripts\python.exe -m apex zoo-status           # ~27 runnable
 .\.venv\Scripts\python.exe -m apex recommend -m US --top 3 --limit 30
 .\.venv\Scripts\python.exe -m apex wf-eval hgb_clf -m US --task C_outperform --splits 3

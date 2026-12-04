@@ -188,7 +188,7 @@ strings contain non-CP1252 characters. The on-disk panel lock in
 ## APEX — always-on market intelligence (`apex/`)
 
 APEX is a dual-market (India + US) intelligence layer built on top of this
-repo: a unified security master (~18k securities), 21 scheduled workers
+repo: a unified security master (~18k securities), 28 scheduled workers
 (universe sync, price ingestion, news/RSS, SEC/NSE filings, entity
 resolution, Ollama classification, technical/fundamental/volume/regime
 analysis, opportunity scoring, prediction ledger, alerts, health), a
@@ -198,11 +198,14 @@ decision support only.
 
 ```bash
 python -m apex init-db                 # create schema (SQLite at data/apex.db)
-python -m apex workers                 # list the 21 workers
+python -m apex workers                 # list the 28 workers
 python -m apex worker rss_collection --once
 python -m apex worker security_universe --once
 python -m apex worker filings_us --once
 python -m apex api                     # FastAPI dashboard on :8000
+python -m apex investigate RELIANCE -k company   # orchestrated investigation
+python -m apex evidence symbol RELIANCE          # provenance trail
+python -m apex event-stats --recompute           # measured post-event returns
 ```
 
 Worker state (heartbeats, checkpoints, retries) lives in `data/`; prices in
