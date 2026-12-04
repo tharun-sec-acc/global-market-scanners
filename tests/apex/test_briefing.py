@@ -118,3 +118,22 @@ def test_briefing_persists_recommendation_snapshot():
     assert snap is not None
     assert snap.payload["briefing"]["verdict"] == "RECOMMENDATION"
     assert snap.payload["briefing"]["recommendation"]["symbol"] == "AAA"
+
+
+def test_policy_eval_forward_return_and_empty():
+    import pandas as pd
+
+    from apex.analysis import prices as price_store
+    from apex.research import policy_eval as pe
+
+    idx = pd.bdate_range("2025-01-01", periods=40)
+    df = pd.DataFrame({"date": idx,
+                       "close": [100 + i for i in range(40)],
+                       "volume": [1000] * 40})
+    price_store.save("US", "POLTEST", df)
+    # entry at bar0=100, exit at bar20=120 -> +20%
+    fr = pe._forward_return("US", "POLTEST", "2025-01-01", 20)
+    assert fr is not None and abs(fr - 0.20) < 1e-6
+    # window beyond data -> honest None
+    assert pe._forward_return("US", "POLTEST", "2025-02-20", 20) is None
+    assert pe._forward_return("US", "NOSUCHSYM", "2025-01-01", 20) is None

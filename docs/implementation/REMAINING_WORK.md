@@ -36,10 +36,11 @@ Ordered by the directive's P0→P4 priorities. Status markers match
 
 11. **Per-market/horizon auto model selection** — `zoo-compare`/`wf-eval`
     → persist choice in `model_registry` → `recommend` consumes it.
-12. **Policy-level backtest** — evaluate the *briefing policy*
-    (gates + abstention) vs momentum/factor/random baselines and vs
-    the same engine without abstention; compare rec-days vs
-    no-rec-days (§11 "most important" metric).
+12. ~~**Policy-level backtest**~~ **DONE (v1)** — `research/policy_eval.py`
+    + `apex policy-eval`: replays persisted decide snapshots through the
+    gates, scores gated pick vs ungated top-p_up vs UP-mean/all-mean
+    baselines on realized forward returns; unresolved windows skipped.
+    Still open: benchmark-index baseline + multi-seed significance.
 13. **MAE / expected-drawdown fields** — §7 lists max-adverse-excursion
     and expected drawdown; currently proxied by ES-q05 only.
 14. **DLQ + WebSocket ingestion** — real-time refresh path; batch
@@ -47,8 +48,9 @@ Ordered by the directive's P0→P4 priorities. Status markers match
 
 ## P3 — Daily product
 
-15. **Briefing dashboard page** — today's verdict, gate funnel,
-    near-misses, data freshness (extend existing HTML dashboard).
+15. ~~**Briefing dashboard page**~~ **PARTIAL** — `/api/briefing`
+    endpoint serves the latest persisted snapshot (verdict, funnel,
+    near-misses); HTML dashboard card still open.
 16. **Notification channel** — at minimum a persisted briefing record
     consumed by dashboard; email/webhook optional.
 17. **§10 report completeness** — entry zone, invalidation, S/R,

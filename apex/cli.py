@@ -1386,6 +1386,22 @@ def briefing_cmd(market: str, horizon: str, limit: int, from_db: bool,
     click.echo(json.dumps(out, indent=2, default=str))
 
 
+@cli.command("policy-eval")
+@click.option("-m", "--market", default="US",
+              type=click.Choice(["IN", "US", "India", "india"]))
+@click.option("--horizon", default="20d")
+@click.option("--limit-days", type=int, default=None)
+def policy_eval_cmd(market: str, horizon: str, limit_days) -> None:
+    """§11 — replay persisted decide snapshots through the briefing
+    gates and score the POLICY vs ungated/baseline picks on realized
+    forward returns. Skips unresolved windows honestly."""
+    import json
+
+    from apex.research import policy_eval as pe
+    out = pe.policy_eval(market, horizon, limit_days=limit_days)
+    click.echo(json.dumps(out, indent=2, default=str))
+
+
 @cli.command("drift")
 @click.option("-m", "--market", default="US")
 @click.option("--horizon", default="20d")
