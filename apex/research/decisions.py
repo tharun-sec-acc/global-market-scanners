@@ -226,8 +226,11 @@ def decide_market(
             cfg, regime, fitted, latest.get("scores", {}).get(sym, {}),
             oof_res["members"]))
 
+    # ---- 3b. §E attribute enrichment (sector + signal features) ---------
+    attrs = _symbol_attrs(country, symbols, ds)
+
     # ---- 4. rankings ----------------------------------------------------
-    rankings = _rankings(rows)
+    rankings = _rankings(rows, attrs)
 
     out = {
         "market": country, "horizon": horizon, "regime": regime,
@@ -497,15 +500,108 @@ def _counts(rows: list[dict]) -> dict[str, int]:
     return out
 
 
-def _rankings(rows: list[dict]) -> dict[str, list[dict]]:
+def _symbol_attrs(country: str, symbols: list[str],
+                  ds: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Per-symbol sector + latest signal features for §E boards.
+
+    Sector comes from the Security master; momentum/growth/value
+    signals are the symbol's most recent feature row in the dataset —
+    the same causal panel the models saw, no extra lookahead.
+    """
+    attrs: dict[str, dict[str, Any]] = {s: {} for s in symbols}
+    sec_ids: dict[str, str] = {}
+    try:
+        from sqlalchemy import select
+        from apex.db import SessionLocal, init_db
+        from apex.models import Security
+        init_db()
+        with SessionLocal() as s:
+            q = select(Security.security_id, Security.symbol,
+                       Security.sector, Security.exchange).where(
+                Security.country == country,
+                Security.symbol.in_(symbols))
+            for sid, sym, sector, exch in s.execute(q).all():
+                sec_ids[sym] = sid
+                attrs[sym]["sector"] = sector or "unknown"
+                attrs[sym]["exchange"] = exch or "unknown"
+    except Exception:  # noqa: BLE001
+        pass
+    # market cap = shares_outstanding (latest PIT XBRL) x last close —
+    # US only; absent data stays absent (no imputation)
+    if country == "US" and sec_ids:
+        try:
+            from sqlalchemy import select
+            from apex.db import SessionLocal
+            from apex.models import FundamentalSnapshot
+            from apex.analysis import prices as price_store
+            latest_fy: dict[str, dict] = {}
+            with SessionLocal() as s:
+                q = select(FundamentalSnapshot).where(
+                    FundamentalSnapshot.security_id.in_(
+                        sec_ids.values()),
+                    FundamentalSnapshot.metric_set == "sec_xbrl_fy")
+                for snap in s.execute(q).scalars().all():
+                    cur = latest_fy.get(snap.security_id)
+                    if cur is None or snap.period_end > cur[0]:
+                        latest_fy[snap.security_id] = (
+                            snap.period_end, snap.metrics or {})
+            sym_by_sid = {v: k for k, v in sec_ids.items()}
+            for sid, (_, mets) in latest_fy.items():
+                sh = mets.get("shares_outstanding")
+                if not sh:
+                    continue
+                sym = sym_by_sid.get(sid)
+                if not sym:
+                    continue
+                df = price_store.load(country, sym)
+                if df.empty:
+                    continue
+                px = float(df["close"].iloc[-1])
+                if px > 0:
+                    attrs[sym]["market_cap"] = float(sh) * px
+        except Exception:  # noqa: BLE001
+            pass
+    xdf = ds.get("X")
+    if xdf is not None and len(xdf) and "symbol" in xdf.columns:
+        try:
+            xdf = xdf.copy()
+            xdf["date"] = pd.to_datetime(xdf["date"])
+            last = xdf.sort_values("date").groupby("symbol").tail(1) \
+                .set_index("symbol")
+            for col in ("mom_12_1", "vol_adj_mom_63", "ret_63d",
+                        "revenue_growth", "earnings_growth",
+                        "profit_margin", "pe_ratio", "pb_ratio",
+                        "rv_21d"):
+                if col in last.columns:
+                    for sym, val in last[col].items():
+                        if sym in attrs and pd.notna(val):
+                            attrs[sym][col] = float(val)
+        except Exception:  # noqa: BLE001
+            pass
+    return attrs
+
+
+def _rankings(rows: list[dict],
+              attrs: dict[str, dict[str, Any]] | None = None
+              ) -> dict[str, list[dict]]:
     """§E ranking boards — each sorted by its own criterion."""
-    def top(key, n=15, reverse=True, pred=None):
-        cand = [r for r in rows
-                if (pred(r) if pred else True)
-                and r.get(key) is not None]
-        cand.sort(key=lambda r: r[key], reverse=reverse)
+    attrs = attrs or {}
+
+    def _a(r, key):
+        return attrs.get(r["symbol"], {}).get(key)
+
+    def top(key, n=15, reverse=True, pred=None, attr=None):
+        cand = []
+        for r in rows:
+            if pred and not pred(r):
+                continue
+            v = _a(r, attr) if attr else r.get(key)
+            if v is not None:
+                cand.append((v, r))
+        cand.sort(key=lambda t: t[0], reverse=reverse)
         return [{"symbol": r["symbol"], "direction": r["direction"],
-                 key: r[key]} for r in cand[:n]]
+                 (attr or key): round(float(v), 5)}
+                for v, r in cand[:n]]
 
     decided = [r for r in rows if r["direction"] != "ABSTAIN"]
 
@@ -537,7 +633,48 @@ def _rankings(rows: list[dict]) -> dict[str, list[dict]]:
         "downside_risk": [
             {"symbol": r["symbol"], "direction": r["direction"],
              "p_down": r["p_down"]} for r in down_risk],
+        # §E remaining boards — signal-driven where fundamentals exist
+        "momentum": top(None, attr="mom_12_1", pred=lambda r: True),
+        "growth_inflections": [
+            {"symbol": r["symbol"], "direction": r["direction"],
+             "revenue_growth": _a(r, "revenue_growth"),
+             "earnings_growth": _a(r, "earnings_growth")}
+            for _, r in sorted(
+                [(sum(x for x in (_a(r, "revenue_growth"),
+                                  _a(r, "earnings_growth"))
+                      if x is not None), r)
+                 for r in decided
+                 if _a(r, "revenue_growth") is not None
+                 or _a(r, "earnings_growth") is not None],
+                key=lambda t: t[0], reverse=True)[:15]],
+        "undervalued": top(None, attr="pe_ratio", reverse=False,
+                           pred=lambda r: (_a(r, "pe_ratio") or 0) > 0),
+        "by_market_cap": {
+            "mega": top(None, attr="market_cap", n=15),
+            "small": top(None, attr="market_cap", n=15,
+                         reverse=False),
+        } if any(_a(r, "market_cap") for r in rows) else {},
+        "by_sector": _group_boards(rows, decided, attrs, "sector"),
+        "by_exchange": _group_boards(rows, decided, attrs, "exchange"),
     }
+
+
+def _group_boards(rows: list[dict], decided: list[dict],
+                  attrs: dict[str, dict[str, Any]], key: str
+                  ) -> dict[str, list]:
+    """Top-3 UP candidates per group key (sector/exchange)."""
+    groups: dict[str, list] = {}
+    for r in decided:
+        if r["direction"] != "UP":
+            continue
+        g = attrs.get(r["symbol"], {}).get(key) or "unknown"
+        groups.setdefault(g, []).append(r)
+    out = {}
+    for g, rs in sorted(groups.items()):
+        rs.sort(key=lambda r: r.get("p_up") or 0, reverse=True)
+        out[g] = [{"symbol": r["symbol"], "p_up": r["p_up"]}
+                  for r in rs[:3]]
+    return out
 
 
 # ------------------------------------------------------------- resolution
@@ -590,6 +727,23 @@ def resolve_directions(
     bdf = price_store.load(country, bench)
     if bdf.empty:
         bdf = price_store.fetch_yf(bench, period="5y")
+
+    # sector per symbol for §F by-sector accountability
+    sector_of: dict[str, str] = {}
+    try:
+        from sqlalchemy import select
+        from apex.models import Security
+        syms = sorted({p["symbol"] for p in preds})
+        with SessionLocal() as s:
+            for sym, sec in s.execute(select(
+                    Security.symbol, Security.sector).where(
+                    Security.country == country,
+                    Security.symbol.in_(syms))).all():
+                sector_of[sym] = sec or "unknown"
+    except Exception:  # noqa: BLE001
+        pass
+    for p in preds:
+        p["sector"] = sector_of.get(p["symbol"], "unknown")
 
     results = []
     cutoff_early = pd.Timestamp.now() - pd.Timedelta(days=horizon_days * 2)
@@ -696,18 +850,51 @@ def _eval_metrics(results: list[dict], *,
             "universe_mean_ret": round(float(np.mean(allr)), 5)}
     by_regime: dict[str, Any] = {}
     if not _nested:
-        groups: dict[str, list[dict]] = {}
-        for r in results:
-            groups.setdefault(r.get("regime") or "unknown", []).append(r)
-        for reg, sub in groups.items():
-            if len(sub) >= 10 and len(sub) < len(results):
-                by_regime[reg] = _eval_metrics(sub, _nested=True)
+        for key in ("regime", "sector"):
+            groups: dict[str, list[dict]] = {}
+            for r in results:
+                groups.setdefault(r.get(key) or "unknown", []).append(r)
+            for name, sub in groups.items():
+                if 10 <= len(sub) < len(results):
+                    by_regime[f"{key}:{name}"] = _eval_metrics(
+                        sub, _nested=True)
+    # expected vs realized — calibration of the return forecast itself
+    evr = None
+    erows = [r for r in results
+             if r.get("expected_return") is not None
+             and r.get("realized_return") is not None]
+    if len(erows) >= 10:
+        exp = np.array([r["expected_return"] for r in erows])
+        rea = np.array([r["realized_return"] for r in erows])
+        evr = {"n": len(erows),
+               "mean_expected": round(float(exp.mean()), 5),
+               "mean_realized": round(float(rea.mean()), 5),
+               "bias": round(float(exp.mean() - rea.mean()), 5),
+               "corr": round(float(np.corrcoef(exp, rea)[0, 1]), 4)
+               if np.std(exp) > 0 and np.std(rea) > 0 else None}
+    # neutral-class performance: did NEUTRAL names actually stay flat?
+    neut = [r for r in results if r["direction"] == "NEUTRAL"]
+    dec = [r for r in results if r["direction"] != "NEUTRAL"
+           and r["direction"] != "ABSTAIN"]
+    neut_perf = None
+    if neut and dec:
+        ma_n = float(np.mean([abs(r["realized_return"]) for r in neut]))
+        ma_d = float(np.mean([abs(r["realized_return"]) for r in dec]))
+        neut_perf = {"n_neutral": len(neut),
+                     "mean_abs_ret_neutral": round(ma_n, 5),
+                     "mean_abs_ret_decided": round(ma_d, 5),
+                     "neutral_capture": round(ma_n / ma_d, 4)
+                     if ma_d else None,
+                     "note": ("<1 = NEUTRAL names were genuinely "
+                              " quieter than decided names")}
     return {
         "n_decided": len(decided), "n_abstain": n - len(decided),
         "directional_accuracy": round(acc, 4) if acc is not None else None,
         "precision": prec, "calibration": calib,
         "rank_ic_p_up": ic, "top_k": top_k,
         "by_regime": by_regime,
+        "expected_vs_realized": evr,
+        "neutral_performance": neut_perf,
         "note": ("resolved on stored daily bars; delisted/suspended "
                  "names drop out silently — treat as exploratory until "
                  "survivorship-free universe exists"),

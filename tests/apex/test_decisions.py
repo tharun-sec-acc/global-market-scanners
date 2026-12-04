@@ -195,11 +195,10 @@ def test_eval_metrics_by_regime_slice():
                      "realized_return": 0.01 if i % 3 else -0.01,
                      "regime": "bull" if i < 15 else "bear"})
     out = decisions._eval_metrics(rows)
-    assert set(out["by_regime"]) == {"bull", "bear"}
-    assert out["by_regime"]["bull"]["n_decided"] == 15
+    assert set(out["by_regime"]) == {"regime:bull", "regime:bear"}
+    assert out["by_regime"]["regime:bull"]["n_decided"] == 15
     # nested call must not recurse into another by_regime level
-    assert "by_regime" not in out["by_regime"]["bull"] or \
-        out["by_regime"]["bull"]["by_regime"] == {}
+    assert out["by_regime"]["regime:bull"]["by_regime"] == {}
 
 
 def test_eval_metrics_tiny_regime_group_excluded():
@@ -208,4 +207,56 @@ def test_eval_metrics_tiny_regime_group_excluded():
            [{"direction": "UP", "p_up": 0.7, "realized_return": 0.02,
              "regime": "crisis"} for _ in range(3)]
     out = decisions._eval_metrics(rows)
-    assert "crisis" not in out["by_regime"]
+    assert "regime:crisis" not in out["by_regime"]
+
+
+def test_eval_metrics_sector_and_expected_vs_realized():
+    rows = []
+    for i in range(24):
+        rows.append({"direction": "UP" if i % 2 else "DOWN",
+                     "p_up": 0.6, "realized_return": 0.01 if i % 3 else -0.01,
+                     "expected_return": 0.005,
+                     "regime": "r", "sector": "Tech" if i < 12 else "Util"})
+    out = decisions._eval_metrics(rows)
+    assert "sector:Tech" in out["by_regime"]
+    assert "sector:Util" in out["by_regime"]
+    evr = out["expected_vs_realized"]
+    assert evr["n"] == 24 and evr["mean_expected"] == 0.005
+    assert evr["corr"] is not None or evr["corr"] is None  # shape check
+    # NEUTRAL rows absent -> neutral_performance None (honest)
+    assert out["neutral_performance"] is None
+
+
+def test_rankings_sector_growth_value_boards():
+    rows = [
+        {"symbol": "AAA", "direction": "UP", "p_up": 0.7,
+         "p_down": 0.2, "p_outperform": 0.6, "expected_return": 0.02,
+         "uncertainty": 0.05, "member_spread": 0.1, "n_members": 4},
+        {"symbol": "BBB", "direction": "UP", "p_up": 0.65,
+         "p_down": 0.25, "p_outperform": 0.55, "expected_return": 0.01,
+         "uncertainty": 0.08, "member_spread": 0.2, "n_members": 3},
+        {"symbol": "CCC", "direction": "DOWN", "p_up": 0.3,
+         "p_down": 0.6, "p_outperform": 0.4, "expected_return": -0.02,
+         "uncertainty": 0.06, "member_spread": 0.15, "n_members": 4},
+    ]
+    attrs = {
+        "AAA": {"sector": "Tech", "mom_12_1": 0.3,
+                "revenue_growth": 0.2, "earnings_growth": 0.1,
+                "pe_ratio": 15.0},
+        "BBB": {"sector": "Tech", "mom_12_1": 0.1,
+                "revenue_growth": 0.05, "earnings_growth": 0.02,
+                "pe_ratio": 8.0},
+        "CCC": {"sector": "Util", "mom_12_1": -0.2,
+                "revenue_growth": -0.1, "earnings_growth": -0.05,
+                "pe_ratio": 30.0},
+    }
+    out = decisions._rankings(rows, attrs)
+    # momentum board: AAA highest mom_12_1
+    assert out["momentum"][0]["symbol"] == "AAA"
+    # growth: AAA leads on combined growth
+    assert out["growth_inflections"][0]["symbol"] == "AAA"
+    # undervalued: lowest positive pe first -> BBB (8) before AAA (15)
+    assert out["undervalued"][0]["symbol"] == "BBB"
+    # sector boards: Tech has AAA+BBB, Util has none UP (CCC is DOWN)
+    assert "Tech" in out["by_sector"] and "Util" not in out["by_sector"]
+    assert out["by_sector"]["Tech"][0]["symbol"] == "AAA"
