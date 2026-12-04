@@ -162,7 +162,11 @@ def decide_market(
 
     cfg = config or DirectionConfig(horizon=horizon)
     country = "IN" if market.lower() in {"india", "in"} else "US"
-    model_names = models or ["hgb_clf", "rf_clf", "lgbm_clf", "et_clf"]
+    # diverse CPU ensemble: linear + complementary GBM/RF families —
+    # member disagreement (epistemic spread) is only meaningful when
+    # inductive biases actually differ
+    model_names = models or ["logistic_reg", "hgb_clf", "lgbm_clf",
+                             "xgb_clf", "rf_clf", "catboost_clf"]
     horizon_days = {"5d": 7, "10d": 14, "20d": 28, "60d": 84,
                     "90d": 126, "126d": 176, "252d": 352}.get(
         horizon, 28)
