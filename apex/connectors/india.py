@@ -164,7 +164,9 @@ def bse_equity_universe() -> ProviderResult:
                         "name": name or sym,
                         "industry": None,
                         "series": "A",
-                        "yfinance": None,  # BSE-only names often lack .BO maps
+                        # Yahoo maps BSE scrip codes as TICKER.BO —
+                        # bare 6-digit codes return no data
+                        "yfinance": f"{sym}.BO",
                     }
                 )
         return ProviderResult(
