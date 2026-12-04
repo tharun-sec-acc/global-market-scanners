@@ -39,14 +39,28 @@ def load_universe_frames(
     country = "IN" if market.lower() in {"india", "in"} else "US"
     if symbols is None:
         root = price_store.SETTINGS.price_dir / country
-        symbols = sorted(p.stem for p in root.glob("*.parquet"))[:limit] \
+        stems = sorted(p.stem for p in root.glob("*.parquet")) \
             if root.exists() else []
-    frames = {}
-    for sym in symbols:
+    else:
+        stems = list(symbols)
+    # rank candidates by tradability — median dollar volume over the
+    # last 60 bars — then keep the top ``limit``. Alphabetical-first
+    # selection filled the universe with illiquid small-caps that fail
+    # min_bars and starve the panel.
+    scored: list[tuple[float, str, pd.DataFrame]] = []
+    for sym in stems:
         df = price_store.load(country, sym)
-        if len(df) >= min_bars:
-            frames[sym] = df
-    return frames
+        if len(df) < min_bars:
+            continue
+        try:
+            dv = float((df["close"].astype(float)
+                        * df["volume"].astype(float))
+                       .tail(60).median())
+        except Exception:  # noqa: BLE001
+            dv = 0.0
+        scored.append((dv if np.isfinite(dv) else 0.0, sym, df))
+    scored.sort(key=lambda t: (-t[0], t[1]))
+    return {sym: df for _, sym, df in scored[:limit]}
 
 
 def close_panel(frames: dict[str, pd.DataFrame]) -> pd.DataFrame:

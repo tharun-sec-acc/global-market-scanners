@@ -368,9 +368,27 @@ def load_latest_decisions(market: str, horizon: str
         "model_versions": r.model_versions, "evidence": r.evidence,
         "as_of": str(r.as_of_date),
     } for r in rows]
+    # accountability context: latest resolved eval metrics for the day
+    meta = None
+    try:
+        from apex.models import DirectionEval
+        with SessionLocal() as s2:
+            ev = s2.execute(
+                select(DirectionEval).where(
+                    DirectionEval.market == country,
+                    DirectionEval.horizon == horizon)
+                .order_by(DirectionEval.as_of_date.desc(),
+                          DirectionEval.created_at.desc())
+                .limit(1)).scalar_one_or_none()
+        if ev is not None:
+            meta = {"eval_metrics": ev.metrics,
+                    "n_predictions": ev.n_predictions,
+                    "n_resolved": ev.n_resolved}
+    except Exception:  # noqa: BLE001
+        meta = None
     return {"market": country, "horizon": horizon,
             "decisions": decisions, "regime": rows[0].regime
-            if rows else None,
+            if rows else None, "meta": meta,
             "note": "rebuilt from persisted direction_predictions — "
                     "no retraining"}
 

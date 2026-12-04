@@ -137,3 +137,27 @@ def test_policy_eval_forward_return_and_empty():
     # window beyond data -> honest None
     assert pe._forward_return("US", "POLTEST", "2025-02-20", 20) is None
     assert pe._forward_return("US", "NOSUCHSYM", "2025-01-01", 20) is None
+
+
+def test_load_universe_frames_ranks_by_dollar_volume():
+    import pandas as pd
+
+    from apex.analysis import prices as price_store
+    from apex.ml import datasets as dsm
+
+    idx = pd.bdate_range("2025-01-01", periods=310)
+    # LIQUID: high price*volume; ILLIQ: same bars, tiny volume;
+    # THIN: only 100 bars -> fails min_bars
+    base = {"date": idx, "open": 10.0, "high": 10.0, "low": 10.0,
+            "close": 10.0}
+    price_store.save("US", "LIQUIDX", pd.DataFrame(
+        {**base, "volume": 1e6}))
+    price_store.save("US", "ILLIQX", pd.DataFrame(
+        {**base, "volume": 10}))
+    price_store.save("US", "THINX", pd.DataFrame(
+        {"date": idx[:100], "open": 1.0, "high": 1.0, "low": 1.0,
+         "close": 1.0, "volume": 1e9}).iloc[:100])
+    frames = dsm.load_universe_frames(
+        "US", symbols=["THINX", "ILLIQX", "LIQUIDX"],
+        limit=2, min_bars=300)
+    assert list(frames) == ["LIQUIDX", "ILLIQX"]
