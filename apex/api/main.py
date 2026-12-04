@@ -295,6 +295,38 @@ def intelligence_relationships(entity_id: str) -> dict:
                 "evidence": r.evidence} for r in rows]}
 
 
+@app.get("/api/plugins")
+def plugins(plugin_type: str | None = None) -> dict:
+    """Capability registry — every declared connector/model/worker/
+    strategy/market-adapter with license, coverage, status."""
+    from apex.core import plugins as _plugins  # noqa: F401 — seeds registry
+    from apex.core.contracts import PluginType, REGISTRY
+    pt = None
+    if plugin_type:
+        try:
+            pt = PluginType(plugin_type)
+        except ValueError:
+            raise HTTPException(400, f"unknown plugin_type {plugin_type!r}")
+    ms = REGISTRY.list(pt)
+    return {"plugins": [{
+        "plugin_id": m.plugin_id, "plugin_type": m.plugin_type.value,
+        "name": m.name, "version": m.version,
+        "market_coverage": list(m.market_coverage),
+        "access_method": m.access_method,
+        "auth_required": m.auth_required,
+        "license_notes": m.license_notes,
+        "refresh_schedule": m.refresh_schedule,
+        "status": m.status, "evidence": m.evidence} for m in ms],
+        "count": len(ms)}
+
+
+@app.get("/api/markets")
+def markets() -> dict:
+    """Market adapters — calendar/tz/currency/session per market."""
+    from apex.core import markets as mkt
+    return {"markets": [m.as_dict() for m in mkt.list_markets()]}
+
+
 @app.get("/api/intelligence/source-health")
 def intelligence_source_health() -> dict:
     """Worker heartbeats + recent failures — source health view."""

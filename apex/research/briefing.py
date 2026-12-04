@@ -145,20 +145,18 @@ def _dollar_vols(market: str, symbols: list[str]) -> dict[str, float]:
 
 
 def _session_label(country: str) -> str:
-    """premarket vs post_open — labels which information set the
-    briefing could legitimately contain. Daily-bar inputs mean a
-    pre-market run still uses the prior close; the label makes that
-    explicit rather than implying live opens."""
+    """Session label via the market adapter (core/markets.py).
+
+    ``premarket``/``open``/``post_open`` vs local wall clock. Daily-bar
+    inputs mean a premarket run still uses the prior close — the label
+    makes the information set explicit rather than implying live opens.
+    """
     try:
-        from zoneinfo import ZoneInfo
-        now = __import__("pandas").Timestamp.now(tz="UTC")
-        tz = "Asia/Kolkata" if country == "IN" else "America/New_York"
-        local = now.tz_convert(ZoneInfo(tz))
-        open_min = 9 * 60 + (15 if country == "IN" else 30)
-        cur = local.hour * 60 + local.minute
-        # pre-open on weekends/holidays still labels premarket — the
-        # distinction that matters is which session's prices are in.
-        return "premarket" if cur < open_min else "post_open"
+        from apex.core import markets as mkt
+        adapter = mkt.get(country)
+        if adapter is None:
+            return "unknown"
+        return adapter.session_label()
     except Exception:  # noqa: BLE001
         return "unknown"
 
