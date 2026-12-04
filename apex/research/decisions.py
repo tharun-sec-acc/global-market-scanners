@@ -142,8 +142,8 @@ def decide_market(
     *,
     horizon: str = "20d",
     models: list[str] | None = None,
-    limit: int = 40,
-    n_splits: int = 3,
+    limit: int = 100,
+    n_splits: int = 5,
     train_size: int = 500,
     test_size: int = 120,
     config: DirectionConfig | None = None,
@@ -178,17 +178,19 @@ def decide_market(
                               limit=limit, external=external)
     if "error" in ds:
         return ds
-    # purged_cv → every row gets an OOF prediction from a model that
-    # never saw its fold (purged by label_span+embargo). Walk-forward's
-    # first-N folds would train members on ~train_size rows from the
-    # distant past and can yield single-class OOF in one-sided regimes.
+    # chrono_wf → anchored expanding walk-forward OOF tiling the full
+    # post-warmup timeline: every row is predicted by members trained
+    # only on earlier data (train tail purged by label_span+embargo in
+    # date space). purged_cv remains available for comparison but is
+    # NOT chronological — it can train a fold's members on later regimes.
     oof_res = meta_mod.member_oof_predictions(
-        ds, model_names, splitter="purged_cv", n_splits=n_splits,
-        embargo=horizon_days, label_span=horizon_days,
-        kind="classification")
+        ds, model_names, splitter="chrono_wf", n_splits=n_splits,
+        train_size=train_size, embargo=horizon_days,
+        label_span=horizon_days, kind="classification")
     if "error" in oof_res:
         return {**oof_res, "stage": "oof"}
-    fitted = meta_mod.fit_meta(oof_res["oof"], oof_res["member_cols"])
+    fitted = meta_mod.fit_meta(oof_res["oof"], oof_res["member_cols"],
+                               honest_eval=True)
     if "error" in fitted:
         return {**fitted, "stage": "meta_fit"}
 
@@ -248,9 +250,14 @@ def decide_market(
                     "max_member_spread", "min_oof_auc", "meta_method")},
         "meta": {"method": cfg.meta_method,
                  "oof_metrics": fitted.get("oof_metrics"),
+                 "metrics_note": fitted.get("metrics_note"),
+                 "train_metrics_on_oof": fitted.get("train_metrics_on_oof"),
+                 "diversity": meta_mod.member_diversity(
+                     oof_res["oof"], oof_res["member_cols"]),
                  "coef": fitted.get("coef"),
                  "members": oof_res["members"],
                  "n_oof": oof_res["n_rows"],
+                 "splitter": "chrono_wf",
                  **({"ablation": meta_mod.ablation_stats(
                      oof_res["oof"], oof_res["member_cols"])}
                     if ablation else {})},

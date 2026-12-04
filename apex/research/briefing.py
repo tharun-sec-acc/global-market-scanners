@@ -144,6 +144,25 @@ def _dollar_vols(market: str, symbols: list[str]) -> dict[str, float]:
     return out
 
 
+def _session_label(country: str) -> str:
+    """premarket vs post_open — labels which information set the
+    briefing could legitimately contain. Daily-bar inputs mean a
+    pre-market run still uses the prior close; the label makes that
+    explicit rather than implying live opens."""
+    try:
+        from zoneinfo import ZoneInfo
+        now = __import__("pandas").Timestamp.now(tz="UTC")
+        tz = "Asia/Kolkata" if country == "IN" else "America/New_York"
+        local = now.tz_convert(ZoneInfo(tz))
+        open_min = 9 * 60 + (15 if country == "IN" else 30)
+        cur = local.hour * 60 + local.minute
+        # pre-open on weekends/holidays still labels premarket — the
+        # distinction that matters is which session's prices are in.
+        return "premarket" if cur < open_min else "post_open"
+    except Exception:  # noqa: BLE001
+        return "unknown"
+
+
 def _intelligence_summary(country: str, symbols: list[str]) -> dict:
     """'What changed?' digest — failures degrade to an empty summary,
     never break the recommendation."""
@@ -235,6 +254,7 @@ def build_briefing(
                     "max_es_q05", "min_confidence", "max_uncertainty",
                     "min_dollar_vol", "blocked_regimes")},
         "meta": decisions_out.get("meta"),
+        "session": _session_label(country),
         # 'What changed?' — intelligence half; independent of the
         # recommendation half and never a signal by itself.
         "what_changed": _intelligence_summary(
@@ -413,7 +433,7 @@ def load_latest_decisions(market: str, horizon: str
 
 def run_morning(market: str, *,
                 horizon: str = "20d",
-                limit: int = 40,
+                limit: int = 100,
                 from_db: bool = False,
                 persist: bool = True,
                 cfg: BriefingConfig | None = None,

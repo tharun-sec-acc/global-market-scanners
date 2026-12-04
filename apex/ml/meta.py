@@ -40,6 +40,32 @@ def _member_proba(model, X: np.ndarray) -> np.ndarray | None:
     return proba.ravel()
 
 
+def _chrono_folds(n: int, *, n_folds: int, min_train: int,
+                  purge: int) -> list[dict[str, np.ndarray]]:
+    """Anchored expanding walk-forward tiling [min_train, n) into
+    ``n_folds`` contiguous test blocks. Train for fold i is
+    ``[0, test_start - purge)`` — the purge (in rows) is applied by the
+    caller in *date* space; here we only guarantee train ends before
+    test begins."""
+    folds = []
+    if n <= min_train + n_folds:
+        return folds
+    span = n - min_train
+    chunk = int(np.ceil(span / n_folds))
+    for i in range(n_folds):
+        te_lo = min_train + i * chunk
+        te_hi = min(te_lo + chunk, n)
+        if te_hi - te_lo < 5:
+            continue
+        # provisional train end — caller tightens via date-space purge
+        tr_end = max(min_train, te_lo - purge)
+        if tr_end < 30:
+            continue
+        folds.append({"train": np.arange(0, tr_end),
+                      "test": np.arange(te_lo, te_hi)})
+    return folds
+
+
 def member_oof_predictions(
     dataset: dict[str, Any],
     model_names: list[str],
@@ -71,7 +97,19 @@ def member_oof_predictions(
         Xdf_sorted = Xdf.reset_index(drop=True)
 
     n = len(y)
-    if splitter == "purged_cv":
+    if splitter == "chrono_wf":
+        # Anchored expanding walk-forward tiling the WHOLE post-warmup
+        # timeline into ``n_splits`` test blocks. Every row after
+        # ``min_train`` gets exactly one OOF prediction from a model
+        # trained only on earlier rows — minus ``embargo + label_span``
+        # purged tail rows whose forward labels would overlap the test
+        # block. Unlike purged_cv, no model ever trains on data later
+        # than the row it predicts (chronological honesty for the
+        # meta-learner's training distribution).
+        splits = list(_chrono_folds(
+            n, n_folds=n_splits, min_train=train_size,
+            purge=embargo + label_span))
+    elif splitter == "purged_cv":
         splits = list(val.purged_cv(n, k=n_splits, embargo=embargo,
                                     label_span=label_span))
     elif splitter == "rolling":
@@ -91,9 +129,23 @@ def member_oof_predictions(
         except Exception as exc:  # noqa: BLE001
             factories[name] = exc
 
+    # chrono_wf: tighten each fold's train end in DATE space — a train
+    # row's forward label overlaps the test block if its date is within
+    # ~(label_span + embargo) trading days of the test start. Row-index
+    # purging is meaningless on a (date × symbol) panel.
+    chrono_dates = None
+    if splitter == "chrono_wf" and "date" in Xdf_sorted.columns:
+        chrono_dates = pd.to_datetime(Xdf_sorted["date"]).values
+        purge_days = pd.Timedelta(
+            days=max(1, int(round((embargo + label_span) * 1.45))))
+
     records = []
     for fi, fold in enumerate(splits):
         tr, te = fold["train"], fold["test"]
+        if chrono_dates is not None:
+            test_start = pd.Timestamp(chrono_dates[te].min())
+            cutoff = test_start - purge_days
+            tr = tr[chrono_dates[tr] <= np.datetime64(cutoff)]
         if len(tr) < 30 or len(te) < 5:
             continue
         row = {"fold": fi, "y": y[te]}
@@ -152,12 +204,21 @@ def disagreement_stats(probs: np.ndarray) -> dict[str, Any]:
 
 def fit_meta(oof: pd.DataFrame, member_cols: list[str], *,
              extra_features: list[str] | None = None,
-             seed: int = 42) -> dict[str, Any]:
+             seed: int = 42,
+             honest_eval: bool = False,
+             eval_tail_frac: float = 0.25) -> dict[str, Any]:
     """Fit logistic meta-learner on OOF member probas.
 
     Features = member probas (+ optional extras like disagreement).
     Returns {"model", "feature_names", "oof_metrics"} — the model is a
-    sklearn LogisticRegression; calibration is measured, not assumed.
+    sklearn LogisticRegression.
+
+    ``honest_eval=True``: metrics are computed on a chronological tail
+    holdout (last ``eval_tail_frac`` of OOF rows by date) using a meta
+    trained only on the earlier rows — the reported calibration is
+    then genuinely out-of-sample for the combiner, not fit-on-train.
+    The returned ``model`` is still refit on ALL OOF rows for
+    deployment; ``eval_model`` carries the holdout-fit weights.
     """
     from sklearn.linear_model import LogisticRegression
     from sklearn.metrics import (brier_score_loss, log_loss, roc_auc_score)
@@ -170,24 +231,60 @@ def fit_meta(oof: pd.DataFrame, member_cols: list[str], *,
     if len(y) < 60 or len(np.unique(y)) < 2:
         return {"error": f"need >=60 OOF rows w/ both classes, "
                          f"have {len(y)}"}
+
+    eval_metrics = None
+    eval_model = None
+    if honest_eval and "date" in oof.columns and len(y) >= 200:
+        dates = pd.to_datetime(oof.loc[ok, "date"]).values \
+            if "date" in oof.columns else None
+        if dates is not None:
+            order = np.argsort(dates, kind="stable")
+            cut = int(len(order) * (1 - eval_tail_frac))
+            tr_idx, ev_idx = order[:cut], order[cut:]
+            if len(ev_idx) >= 40 and len(np.unique(y[ev_idx])) == 2 \
+                    and len(np.unique(y[tr_idx])) == 2:
+                em = LogisticRegression(C=1.0, max_iter=1000,
+                                        random_state=seed)
+                em.fit(X[tr_idx], y[tr_idx])
+                pe = em.predict_proba(X[ev_idx])[:, 1]
+                ye = y[ev_idx]
+                eval_metrics = {
+                    "auc": round(float(roc_auc_score(ye, pe)), 4),
+                    "brier": round(float(brier_score_loss(ye, pe)), 4),
+                    "log_loss": round(float(log_loss(
+                        ye, pe, labels=[0, 1])), 4),
+                    "n_eval": int(len(ye)),
+                    "eval_window": [str(pd.Timestamp(dates[ev_idx].min())
+                                        .date()),
+                                    str(pd.Timestamp(dates[ev_idx].max())
+                                        .date())],
+                }
+                eval_model = em
+
     meta = LogisticRegression(C=1.0, max_iter=1000, random_state=seed)
     meta.fit(X, y)
     p = meta.predict_proba(X)[:, 1]
-    metrics = {
+    train_metrics = {
         "auc": round(float(roc_auc_score(y, p)), 4),
         "brier": round(float(brier_score_loss(y, p)), 4),
         "log_loss": round(float(log_loss(y, p,
                                        labels=[0, 1])), 4),
         "n_oof": int(len(y)),
     }
-    return {
+    out = {
         "model": meta,
         "feature_names": feats,
         "coef": {f: round(float(c), 5)
                  for f, c in zip(feats, meta.coef_[0])},
         "intercept": round(float(meta.intercept_[0]), 5),
-        "oof_metrics": metrics,
+        "oof_metrics": eval_metrics or train_metrics,
+        "metrics_note": ("holdout_tail" if eval_metrics
+                         else "in_sample_on_oof"),
     }
+    if eval_metrics is not None:
+        out["train_metrics_on_oof"] = train_metrics
+        out["eval_model"] = eval_model
+    return out
 
 
 def meta_predict(fitted: dict[str, Any], X_members: np.ndarray,
@@ -199,6 +296,51 @@ def meta_predict(fitted: dict[str, Any], X_members: np.ndarray,
     else:
         X = X_members
     return meta.predict_proba(X)[:, 1]
+
+
+def member_diversity(oof: pd.DataFrame, member_cols: list[str],
+                     *, seed: int = 42) -> dict[str, Any]:
+    """Ensemble-independence audit on OOF predictions.
+
+    Six algorithms are not six opinions if their OOF probas correlate
+    ~1. Reports the pairwise correlation matrix, per-member OOF
+    logloss/AUC, and mean pairwise correlation — the evidence needed
+    before claiming ensemble diversity.
+    """
+    from sklearn.metrics import log_loss, roc_auc_score
+
+    sub = oof.dropna(subset=member_cols)
+    if len(sub) < 60 or sub["y"].nunique() < 2:
+        return {"error": "insufficient OOF rows for diversity audit"}
+    y = sub["y"].to_numpy(dtype=float)
+    P = sub[member_cols].to_numpy(dtype=float)
+    corr = np.corrcoef(P, rowvar=False)
+    per_member = {}
+    for i, c in enumerate(member_cols):
+        p = np.clip(P[:, i], 1e-6, 1 - 1e-6)
+        try:
+            auc = float(roc_auc_score(y, p))
+        except Exception:  # noqa: BLE001
+            auc = None
+        per_member[c] = {
+            "auc": round(auc, 4) if auc is not None else None,
+            "logloss": round(float(log_loss(y, p,
+                                            labels=[0, 1])), 4),
+        }
+    iu = np.triu_indices(len(member_cols), k=1)
+    mean_corr = float(np.mean(corr[iu])) if len(member_cols) > 1 else None
+    return {
+        "member_cols": member_cols,
+        "pairwise_corr": {member_cols[i]: {
+            member_cols[j]: round(float(corr[i, j]), 4)
+            for j in range(len(member_cols))} for i in range(len(member_cols))},
+        "mean_pairwise_corr": round(mean_corr, 4)
+        if mean_corr is not None else None,
+        "per_member": per_member,
+        "note": ("high mean pairwise corr => members share one view; "
+                 "diversity must come from different evidence, not "
+                 "more similar algorithms"),
+    }
 
 
 def ablation_stats(oof: pd.DataFrame, member_cols: list[str], *,
