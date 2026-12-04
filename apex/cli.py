@@ -1346,11 +1346,14 @@ def drift_cmd(market: str, horizon: str, recent: int,
 @click.option("--from-universe", is_flag=True,
               help="Enumerate Security table (adds missing symbols); "
                    "default only deepens existing parquet files")
+@click.option("--batch-size", type=int, default=0,
+              help="If >0, use bulk yf.download batches of this size "
+                   "(much faster for large universes)")
 @click.option("--sleep", type=float, default=0.5,
-              help="Seconds between fetches (rate-limit courtesy)")
+              help="Seconds between fetches/batches")
 def prices_backfill_cmd(market: str, period: str, min_bars: int,
                         limit: int, from_universe: bool,
-                        sleep: float) -> None:
+                        batch_size: int, sleep: float) -> None:
     """Deepen price history — the audit's #1 data-depth fix.
 
     Refetches each symbol's full ``--period`` and overwrites the parquet
@@ -1375,6 +1378,13 @@ def prices_backfill_cmd(market: str, period: str, min_bars: int,
                         if len(price_store.load(mkt, s)) < min_bars]
             if limit:
                 syms = syms[:limit]
+        if batch_size > 0:
+            click.echo(f"[{mkt}] batch mode, size={batch_size}")
+            r = price_store.backfill_batch(
+                mkt, syms, period=period, batch_size=batch_size,
+                min_bars=min_bars, sleep=sleep)
+            results.append({"market": mkt, **r})
+            continue
         click.echo(f"[{mkt}] {len(syms)} symbols to backfill "
                    f"(period={period}, min_bars={min_bars})")
         for i, sym in enumerate(syms, 1):
@@ -1389,8 +1399,12 @@ def prices_backfill_cmd(market: str, period: str, min_bars: int,
             if sleep:
                 time.sleep(sleep)
     ok = sum(1 for r in results if "bars" in r and "error" not in r)
-    err = sum(1 for r in results if "error" in r)
+    ok += sum(int(r.get("fetched", 0)) for r in results)
+    err = sum(1 for r in results
+              if "error" in r and "fetched" not in r)
+    err += sum(int(r.get("n_errors", 0)) for r in results)
     skip = sum(1 for r in results if "skipped" in r)
+    skip += sum(int(r.get("skipped_deep", 0)) for r in results)
     click.echo(json.dumps(
         {"processed": len(results), "backfilled": ok,
          "skipped": skip, "errors": err,

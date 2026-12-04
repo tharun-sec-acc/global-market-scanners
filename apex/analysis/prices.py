@@ -160,6 +160,91 @@ def stored_symbols(country: str) -> list[str]:
     return sorted(p.stem for p in d.glob("*.parquet"))
 
 
+def backfill_batch(
+    country: str,
+    yf_symbols: list[str],
+    *,
+    period: str = "5y",
+    batch_size: int = 50,
+    min_bars: int = 1000,
+    sleep: float = 1.0,
+) -> dict[str, Any]:
+    """Bulk deep-history fetch via ``yf.download`` on ticker batches.
+
+    One HTTP session per batch — ~50x cheaper than per-symbol calls.
+    Each ticker's frame is normalized and ``save()``d independently so a
+    bad ticker never corrupts the batch. Symbols already >= ``min_bars``
+    are skipped without fetching.
+    """
+    import time
+
+    import yfinance as yf
+
+    todo = [s for s in yf_symbols
+            if len(load(country, s)) < min_bars]
+    skipped = len(yf_symbols) - len(todo)
+    done, errors = 0, []
+    for i in range(0, len(todo), batch_size):
+        chunk = todo[i:i + batch_size]
+        try:
+            raw = yf.download(chunk, period=period, interval="1d",
+                              auto_adjust=True, progress=False,
+                              group_by="ticker")
+        except Exception as exc:  # noqa: BLE001
+            errors.extend({"symbol": s, "error": str(exc)[:150]}
+                          for s in chunk)
+            if sleep:
+                time.sleep(sleep)
+            continue
+        if raw is None or raw.empty:
+            errors.extend({"symbol": s, "error": "empty batch"}
+                          for s in chunk)
+            if sleep:
+                time.sleep(sleep)
+            continue
+        # multi-ticker frame: columns are (field, ticker) with
+        # group_by='ticker' → actually (ticker, field); normalize either
+        for sym in chunk:
+            try:
+                if isinstance(raw.columns, pd.MultiIndex):
+                    # find this ticker's sub-frame
+                    if sym in raw.columns.get_level_values(0):
+                        sub = raw[sym]
+                    elif sym in raw.columns.get_level_values(1):
+                        sub = raw.xs(sym, axis=1, level=1)
+                    else:
+                        errors.append({"symbol": sym,
+                                       "error": "not in response"})
+                        continue
+                else:
+                    sub = raw  # single-ticker batch edge case
+                df = sub.reset_index()
+                df.columns = [str(c).lower() for c in df.columns]
+                for cand in ("datetime", "index", "date"):
+                    if "date" not in df.columns and cand in df.columns:
+                        df = df.rename(columns={cand: "date"})
+                        break
+                rename = {"open": "open", "high": "high", "low": "low",
+                          "close": "close", "volume": "volume"}
+                df = df.rename(columns=rename)
+                keep = [c for c in COLS if c in df.columns]
+                if "close" not in keep:
+                    errors.append({"symbol": sym,
+                                   "error": "no close column"})
+                    continue
+                df["date"] = pd.to_datetime(df["date"])
+                save(country, sym, df[keep])
+                done += 1
+            except Exception as exc:  # noqa: BLE001
+                errors.append({"symbol": sym,
+                               "error": str(exc)[:150]})
+        if sleep:
+            time.sleep(sleep)
+    return {"requested": len(yf_symbols), "fetched": done,
+            "skipped_deep": skipped, "errors": errors[:20],
+            "n_errors": len(errors)}
+
+
 def universe_yf_symbols(country: str, *, limit: int | None = None,
                         min_bars: int = 0) -> list[str]:
     """yfinance symbols for ACTIVE securities in ``country``.

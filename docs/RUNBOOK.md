@@ -197,6 +197,23 @@ Useful endpoints (all GET unless noted):
 # accountability: score immutable snapshots vs realized forward returns
 .\.venv\Scripts\python.exe -m apex decide-resolve -m US --horizon 20d
 
+# MODEL DRIFT — recent direction_evals vs trailing baseline (§9)
+.\.venv\Scripts\python.exe -m apex drift -m US --horizon 20d
+.\.venv\Scripts\python.exe -m apex drift -m US --recent 3 --baseline 10
+
+# PRICE-HISTORY BACKFILL — deepen parquet store (audit priority #1)
+# refetches full period & overwrites (auto_adjust vintages unsafe to mix)
+.\.venv\Scripts\python.exe -m apex prices-backfill -m US --sleep 0.4
+.\.venv\Scripts\python.exe -m apex prices-backfill -m IN --from-universe \
+    --period 5y --batch-size 50 --sleep 2
+.\.venv\Scripts\python.exe -m apex prices-backfill -m US --limit 20 \
+    --min-bars 2000   # only files shallower than 2000 bars
+
+# EXPLANATIONS — template for all rows; LLM narrative on top-N
+.\.venv\Scripts\python.exe -m apex decide -m US --limit 30 \
+    --explain 5 --no-persist        # template only
+# drop --no-llm for Ollama narratives (needs local Ollama running)
+
 # external source catalogue — 119 audited sources w/ status+licence
 .\.venv\Scripts\python.exe -m apex source-status            # summary
 .\.venv\Scripts\python.exe -m apex source-status --probe    # live checks
