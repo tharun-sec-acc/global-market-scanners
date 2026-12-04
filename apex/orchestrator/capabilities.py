@@ -333,6 +333,38 @@ def _news_recent(inputs: dict) -> CapabilityResult:
                      "no entity link guarantee"])
 
 
+def _events_measured(inputs: dict) -> CapabilityResult:
+    from apex.intelligence.event_stats import (latest_stats,
+                                               symbol_event_context)
+    cid = "events.measured"
+    sym = (inputs.get("symbol") or "").upper().split(".")[0]
+    mkt = (inputs.get("market") or "IN").upper()
+    if not sym:
+        return CapabilityResult(cid, False, error="symbol required")
+    ctx = symbol_event_context(mkt, sym, recent_days=30)
+    market_stats = latest_stats(mkt)
+    usable = {r["event_type"]: r for r in market_stats["stats"]
+              if r["usable"]}
+    return CapabilityResult(
+        cid, True,
+        output={"symbol": sym, "n_recent": ctx["n_recent"],
+                "recent_by_type": {
+                    t: {"n": len(v)} for t, v in
+                    ctx["recent"].items()},
+                "measured_for_symbol": ctx["measured"],
+                "market_usable_types": sorted(usable),
+                "n_usable_types": market_stats["n_usable"]},
+        evidence=[{"kind": "event_type_stats",
+                   "n_types": market_stats["n_types"]}],
+        limitations=[
+            "type-level stats are cross-sectional averages, not "
+            "symbol-specific predictions",
+            "usable=false rows are insufficient-sample — do not cite "
+            "as evidence",
+            "cross-sectional dependence not corrected; t-stats "
+            "descriptive only"])
+
+
 def _regime(inputs: dict) -> CapabilityResult:
     from sqlalchemy import select
     from apex.db import SessionLocal
@@ -370,6 +402,10 @@ def _seed_registry() -> None:
                    fn=_insider_activity),
         Capability("news.recent", "Recent news mentions", "retrieval",
                    "news_items mentioning the symbol", fn=_news_recent),
+        Capability("events.measured", "Measured event effects",
+                   "quant",
+                   "post-event abnormal returns per event type "
+                   "(event_type_stats)", fn=_events_measured),
         Capability("intel.summary", "Intelligence digest", "retrieval",
                    "grouped recent verified events", fn=_intel_summary),
         Capability("prices.summary", "Price statistics", "quant",

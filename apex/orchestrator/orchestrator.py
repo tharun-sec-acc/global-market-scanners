@@ -47,6 +47,8 @@ _PLANS: dict[str, list[dict[str, Any]]] = {
          "optional": True},
         {"cap": "insider.activity", "needs_symbol": True,
          "days": 180, "optional": True},
+        {"cap": "events.measured", "needs_symbol": True,
+         "optional": True},
         {"cap": "ownership.latest", "needs_symbol": True},
         {"cap": "fundamentals.snapshot", "needs_symbol": True},
         {"cap": "intel.summary", "hours": 48},
@@ -69,6 +71,8 @@ _PLANS: dict[str, list[dict[str, Any]]] = {
          "optional": True},
         {"cap": "insider.activity", "needs_symbol": True, "days": 90,
          "optional": True},
+        {"cap": "events.measured", "needs_symbol": True,
+         "optional": True},
         {"cap": "ownership.latest", "needs_symbol": True},
         {"cap": "intel.summary", "hours": 48},
     ],
@@ -85,6 +89,8 @@ _PLANS: dict[str, list[dict[str, Any]]] = {
         {"cap": "news.recent", "needs_symbol": True, "days": 14,
          "optional": True},
         {"cap": "insider.activity", "needs_symbol": True, "days": 90,
+         "optional": True},
+        {"cap": "events.measured", "needs_symbol": True,
          "optional": True},
         {"cap": "ownership.latest", "needs_symbol": True,
          "optional": True},
@@ -363,6 +369,10 @@ def _summarize(cid: str, out: dict[str, Any]) -> str:
                 f"{out.get('n_sell_side', 0)} sell-side)")
     if cid == "news.recent":
         return f"{out.get('n', 0)} news items mention symbol"
+    if cid == "events.measured":
+        return (f"{out.get('n_recent', 0)} recent events; "
+                f"{out.get('n_usable_types', 0)} measured event types "
+                f"with usable stats")
     if cid == "intel.summary":
         return f"{out.get('n_events', 0)} intel events " \
                f"({out.get('n_verified', 0)} verified)"

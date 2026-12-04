@@ -21,6 +21,7 @@ from apex.workers.briefing import MorningBriefingWorker, USMorningBriefingWorker
 from apex.workers.browser import BrowserWorker
 from apex.workers.documents import DocumentWorker
 from apex.workers.entities import EntityResolutionWorker
+from apex.workers.event_stats import EventStatsWorker
 from apex.workers.evaluate import BacktestEvalWorker
 from apex.workers.health import HealthWorker
 from apex.workers.ir import IrWorker
@@ -66,6 +67,8 @@ WORKERS: dict[str, type[Worker]] = {
     "opportunity_scoring": ScoringWorker,
     # 17b. Common signal interface — apex-native Signal rows
     "signal_synthesis": SignalSynthesisWorker,
+    # 17c. Event-outcome statistics — measured post-event returns
+    "event_stats": EventStatsWorker,
     # 18-19. Predictions & evaluation
     "prediction_engine": PredictionWorker,
     "backtest_evaluation": BacktestEvalWorker,

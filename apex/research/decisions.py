@@ -234,7 +234,8 @@ def decide_market(
         rows.append(_decide_one(
             sym, country, horizon, p_out.get(sym), bands.get(sym),
             cfg, regime, fitted, latest.get("scores", {}).get(sym, {}),
-            oof_res["members"]))
+            oof_res["members"],
+            event_ctx=_event_context(country, sym)))
 
     # ---- 3b. §E attribute enrichment (sector + signal features) ---------
     attrs = _symbol_attrs(country, symbols, ds)
@@ -306,11 +307,40 @@ def _meta_probs(method: str, oof: pd.DataFrame,
     return meta_mod.meta_predict(fitted_logistic, X_members)
 
 
+def _event_context(market: str, symbol: str) -> dict[str, Any] | None:
+    """Recent events + measured type-level effects for ``symbol``.
+
+    Evidence context only — type-level stats are cross-sectional
+    averages, NOT symbol-specific predictions, so they never move the
+    direction vote until ablation proves incremental value.
+    """
+    try:
+        from apex.intelligence import event_stats as es
+        ctx = es.symbol_event_context(market, symbol, recent_days=30)
+    except Exception:  # noqa: BLE001
+        return None
+    if not ctx or (ctx.get("n_recent", 0) == 0
+                   and ctx.get("stats_available", 0) == 0):
+        return None
+    # slim payload for the decision row
+    recent = {}
+    for et, evs in (ctx.get("recent") or {}).items():
+        mats = [e.get("materiality") or 0.0 for e in evs]
+        recent[et] = {"n": len(evs),
+                      "max_materiality": round(max(mats), 3)}
+    return {
+        "n_recent": ctx.get("n_recent", 0),
+        "recent_by_type": recent,
+        "measured": ctx.get("measured") or {},
+    }
+
+
 def _decide_one(
     sym: str, market: str, horizon: str,
     p_out: float | None, band: dict | None,
     cfg: DirectionConfig, regime: str,
     fitted: dict, member_scores: dict, members: list[str],
+    event_ctx: dict | None = None,
 ) -> dict[str, Any]:
     """One security → one decision with full evidence payload."""
     reasons: list[str] = []
@@ -422,6 +452,7 @@ def _decide_one(
         "regime": regime,
         "abstain_reasons": reasons,
         "data_freshness": fresh,
+        "event_context": event_ctx,
         "model_versions": {"meta": "logistic_oof_v1",
                            "members": members},
         "evidence": {
@@ -448,7 +479,9 @@ def _decide_one(
                 "up_p": cfg.up_p, "down_p": cfg.down_p,
             },
             "data_freshness": fresh,
-            "provenance": "ml.meta OOF + ml.quantile bands + costs",
+            "events": event_ctx,
+            "provenance": ("ml.meta OOF + ml.quantile bands + costs "
+                           "+ event_type_stats (context only)"),
         },
     }
 

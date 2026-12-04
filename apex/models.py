@@ -1154,6 +1154,46 @@ class PledgeSnapshot(Base):
     raw: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class EventTypeStats(Base):
+    """Measured post-event abnormal-return stats per event type.
+
+    Computed by ``apex.intelligence.event_stats`` from stored Events +
+    price history: market-adjusted returns in the N trading days AFTER
+    each event's ``published_at``. One row per
+    (market, event_type, horizon_days, lookback_days); ``usable``
+    requires ``n_events >= min_n`` AND post-window coverage for most
+    events — thin samples are persisted but flagged unusable so
+    downstream consumers abstain honestly.
+    """
+
+    __tablename__ = "event_type_stats"
+    __table_args__ = (
+        UniqueConstraint("market", "event_type", "horizon_days",
+                         "lookback_days", name="uq_etstats_key"),
+        Index("ix_etstats_type", "market", "event_type"),
+    )
+
+    stat_id: Mapped[str] = mapped_column(String(40), primary_key=True,
+                                         default=_uuid)
+    market: Mapped[str] = mapped_column(String(10), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    horizon_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    lookback_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    n_events: Mapped[int] = mapped_column(Integer, default=0)
+    n_evaluated: Mapped[int] = mapped_column(Integer, default=0)
+    n_obs: Mapped[int] = mapped_column(Integer, default=0)  # pooled AR obs
+    mean_car_post: Mapped[float | None] = mapped_column(Float)
+    car_std: Mapped[float | None] = mapped_column(Float)
+    t_stat: Mapped[float | None] = mapped_column(Float)
+    hit_rate: Mapped[float | None] = mapped_column(Float)  # CAR>0 share
+    mean_mat_car_post: Mapped[float | None] = mapped_column(Float)  # high-mat only
+    usable: Mapped[bool] = mapped_column(Boolean, default=False)
+    min_n: Mapped[int] = mapped_column(Integer, default=15)
+    params: Mapped[dict] = mapped_column(JSON, default=dict)
+    computed_at: Mapped[datetime] = mapped_column(DateTime,
+                                                   default=_utcnow)
+
+
 class IrSource(Base):
     """Registered company IR / newsroom / press page to crawl.
 

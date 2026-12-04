@@ -280,6 +280,50 @@ def intelligence_insider(symbol: str, market: str = "IN",
             "pledges": pledge_history(symbol, market=market)}
 
 
+# --- event-type outcome statistics ----------------------------------------
+
+
+@app.get("/api/intelligence/event-stats")
+def intelligence_event_stats(market: str = "IN",
+                             horizon_days: int = Query(10, le=60),
+                             lookback_days: int = Query(270, le=730)) -> dict:
+    """Measured post-event abnormal returns per event type.
+
+    ``usable=false`` rows are persisted but must be treated as
+    insufficient-sample — consumers abstain on them honestly.
+    """
+    from apex.intelligence.event_stats import latest_stats
+    return latest_stats(market, horizon_days=horizon_days,
+                        lookback_days=lookback_days)
+
+
+@app.get("/api/intelligence/event-stats/{symbol}")
+def intelligence_event_stats_symbol(
+        symbol: str, market: str = "IN",
+        recent_days: int = Query(10, le=60)) -> dict:
+    """Recent events + measured type-level effects for one symbol."""
+    from apex.intelligence.event_stats import symbol_event_context
+    return symbol_event_context(market, symbol, recent_days=recent_days)
+
+
+@app.post("/api/intelligence/event-stats/recompute")
+def intelligence_event_stats_recompute(payload: dict | None = None) -> dict:
+    """Recompute event-type stats now (weekly worker does this too)."""
+    from apex.intelligence.event_stats import compute_market_stats
+    payload = payload or {}
+    markets = payload.get("markets") or ["IN", "US"]
+    horizon = int(payload.get("horizon_days", 10))
+    lookback = int(payload.get("lookback_days", 270))
+    out = {}
+    for m in markets:
+        try:
+            out[m] = compute_market_stats(m, horizon_days=horizon,
+                                          lookback_days=lookback)
+        except Exception as exc:  # noqa: BLE001
+            out[m] = {"error": str(exc)[:200]}
+    return out
+
+
 # --- IR / newsroom sources -------------------------------------------------
 
 
