@@ -16,7 +16,8 @@ from apex.connectors.base import ProviderResult  # noqa: E402
 from apex.db import init_db  # noqa: E402
 from apex.intelligence import ownership as ow  # noqa: E402
 from apex.intelligence import briefing_intel as bi  # noqa: E402
-from apex.models import Event, EventType, OwnershipSnapshot  # noqa: E402
+from apex.models import (Event, EventSecurity, EventType,  # noqa: E402
+                         OwnershipSnapshot)
 
 
 @pytest.fixture(autouse=True)
@@ -25,7 +26,7 @@ def _db():
     from apex.db import SessionLocal
     from sqlalchemy import delete
     with SessionLocal() as s:
-        for model in (Event, OwnershipSnapshot):
+        for model in (EventSecurity, Event, OwnershipSnapshot):
             s.execute(delete(model))
         s.commit()
     yield

@@ -354,6 +354,61 @@ def intelligence_source_health() -> dict:
         }
 
 
+# ---------------------------------------------------------------------------
+# Intelligence orchestrator — investigations
+# ---------------------------------------------------------------------------
+
+
+@app.post("/api/investigations")
+def create_investigation(payload: dict) -> dict:
+    """Run an orchestrated investigation.
+
+    body: {kind: company|market|event|anomaly|institutional|user,
+           query: str, market?: IN|US, symbol?: str,
+           budget?: {max_tasks, max_seconds, max_failures}}
+    """
+    from apex.orchestrator.orchestrator import (
+        InvestigationBudget, run_investigation)
+    kind = payload.get("kind", "user")
+    query = payload.get("query", "")
+    if not query and not payload.get("symbol"):
+        raise HTTPException(400, "query or symbol required")
+    b = payload.get("budget") or {}
+    budget = InvestigationBudget(
+        max_tasks=int(b.get("max_tasks", 12)),
+        max_seconds=float(b.get("max_seconds", 300)),
+        max_failures=int(b.get("max_failures", 3)))
+    return run_investigation(
+        kind, query, market=payload.get("market", "IN"),
+        symbol=payload.get("symbol"), budget=budget, persist=True)
+
+
+@app.get("/api/investigations")
+def list_investigations(limit: int = Query(50, le=200)) -> list[dict]:
+    from apex.orchestrator.orchestrator import list_investigations as _l
+    return _l(limit=limit)
+
+
+@app.get("/api/investigations/{inv_id}")
+def get_investigation(inv_id: str) -> dict:
+    from apex.orchestrator.orchestrator import get_investigation as _g
+    out = _g(inv_id)
+    if out is None:
+        raise HTTPException(404, "investigation not found")
+    return out
+
+
+@app.get("/api/capabilities")
+def capabilities(category: str | None = None) -> dict:
+    """Executable orchestrator capabilities."""
+    from apex.orchestrator import capabilities as caps
+    return {"capabilities": [{
+        "capability_id": c.capability_id, "name": c.name,
+        "category": c.category, "description": c.description,
+        "markets": list(c.markets)} for c in
+        caps.list_capabilities(category)]}
+
+
 @app.get("/api/scores")
 def scores(
     country: str | None = None,

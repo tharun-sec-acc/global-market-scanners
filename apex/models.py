@@ -1118,3 +1118,86 @@ class OwnershipSnapshot(Base):
     retrieved_at: Mapped[datetime] = mapped_column(DateTime,
                                                    default=_utcnow)
     raw: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+# ---------------------------------------------------------------------------
+# Intelligence orchestrator — investigations & task trail
+# ---------------------------------------------------------------------------
+
+
+class InvestigationStatus(str, enum.Enum):
+    PENDING = "pending"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    ABORTED = "aborted"          # budget exhausted / stopped early
+
+
+class InvestigationTaskStatus(str, enum.Enum):
+    PENDING = "pending"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+
+
+class Investigation(Base):
+    """One orchestrated research objective with full task trail."""
+
+    __tablename__ = "investigations"
+    __table_args__ = (Index("ix_inv_status", "status", "created_at"),)
+
+    inv_id: Mapped[str] = mapped_column(String(40), primary_key=True,
+                                       default=_uuid)
+    kind: Mapped[str] = mapped_column(String(40), nullable=False)
+    # company|market|event|anomaly|institutional|relationship|user
+    query: Mapped[str] = mapped_column(Text, default="")
+    entities: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[InvestigationStatus] = mapped_column(
+        Enum(InvestigationStatus, native_enum=False),
+        default=InvestigationStatus.PENDING)
+    budget: Mapped[dict] = mapped_column(JSON, default=dict)
+    plan: Mapped[list] = mapped_column(JSON, default=list)
+    result: Mapped[dict] = mapped_column(JSON, default=dict)
+    n_tasks: Mapped[int] = mapped_column(Integer, default=0)
+    n_completed: Mapped[int] = mapped_column(Integer, default=0)
+    elapsed_s: Mapped[float | None] = mapped_column(Float)
+    model_version: Mapped[str] = mapped_column(String(40),
+                                                default="orchestrator_v1")
+    created_at: Mapped[datetime] = mapped_column(DateTime,
+                                                 default=_utcnow)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+    tasks: Mapped[list["InvestigationTask"]] = relationship(
+        back_populates="investigation", cascade="all, delete-orphan",
+        order_by="InvestigationTask.seq")
+
+
+class InvestigationTask(Base):
+    """One capability invocation inside an investigation."""
+
+    __tablename__ = "investigation_tasks"
+    __table_args__ = (Index("ix_invt_inv", "investigation_id", "seq"),)
+
+    task_id: Mapped[str] = mapped_column(String(40), primary_key=True,
+                                         default=_uuid)
+    investigation_id: Mapped[str] = mapped_column(
+        ForeignKey("investigations.inv_id"), nullable=False)
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    capability_id: Mapped[str] = mapped_column(String(120),
+                                               nullable=False)
+    depends_on: Mapped[list] = mapped_column(JSON, default=list)
+    inputs: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[InvestigationTaskStatus] = mapped_column(
+        Enum(InvestigationTaskStatus, native_enum=False),
+        default=InvestigationTaskStatus.PENDING)
+    output: Mapped[dict] = mapped_column(JSON, default=dict)
+    evidence: Mapped[list] = mapped_column(JSON, default=list)
+    limitations: Mapped[list] = mapped_column(JSON, default=list)
+    error: Mapped[str | None] = mapped_column(Text)
+    elapsed_s: Mapped[float | None] = mapped_column(Float)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+    investigation: Mapped[Investigation] = relationship(
+        back_populates="tasks")
