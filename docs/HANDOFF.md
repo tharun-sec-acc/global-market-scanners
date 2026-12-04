@@ -1,7 +1,7 @@
 ﻿# HANDOFF â€” global-market-scanners / APEX
 
 **Audience**: the next LLM (or human) continuing this repo.
-**Last verified**: 309 tests passing, Python 3.14 venv, Windows/PowerShell.
+**Last verified**: 318 tests passing, Python 3.14 venv, Windows/PowerShell.
 **Read this first**, then `docs/RUNBOOK.md` (commands), `docs/METHODOLOGY.md`
 (quant rationale), `docs/KNOWN_LIMITATIONS.md` (numbered caveats 1â€“42).
 
@@ -31,12 +31,12 @@
 
 | Check | Result |
 |---|---|
-| `pytest tests/apex -q` | **309 passed, 1 skipped** |
+| `pytest tests/apex -q` | **318 passed, 2 skipped** |
 | `apex zoo-status` | ~46 models registered, ~28 runnable, rest dep/stub-gated |
 | `apex decide -m US --horizon 20d` | live UP/DOWN/NEUTRAL/ABSTAIN snapshots persisted |
 | `apex source-status [--probe]` | 119-source audited catalogue |
 
-If tests drop below 309 or `zoo-status` runnable count drops, something
+If tests drop below 318 or `zoo-status` runnable count drops, something
 regressed â€” investigate before adding features.
 
 ## 2. What is DONE (verified working, don't rebuild)

@@ -260,3 +260,37 @@ def test_rankings_sector_growth_value_boards():
     # sector boards: Tech has AAA+BBB, Util has none UP (CCC is DOWN)
     assert "Tech" in out["by_sector"] and "Util" not in out["by_sector"]
     assert out["by_sector"]["Tech"][0]["symbol"] == "AAA"
+
+
+def test_decide_one_section_a_g_fields():
+    """§A/§G: risk fields + uncertainty decomposition persisted."""
+    cfg = decisions.DirectionConfig()
+    cfg.neutral_band = 0.003
+    band = {"q05": -0.08, "q25": -0.02, "median": 0.01,
+            "q75": 0.04, "q95": 0.10}
+    fitted = {"oof_metrics": {"auc": 0.6}}
+    member_scores = {"p_hgb_clf": 0.7, "p_rf_clf": 0.65,
+                     "p_lgbm_clf": 0.62}
+    out = decisions._decide_one(
+        "FAKE", "US", "20d", 0.66, band, cfg, "bull", fitted,
+        member_scores, ["hgb_clf", "rf_clf", "lgbm_clf"])
+    # §A mandatory fields
+    for k in ("p_positive_return", "p_negative_return", "p_neutral",
+              "p_outperform", "p_underperform", "expected_return",
+              "expected_excess_return", "predictive_distribution",
+              "expected_volatility", "expected_shortfall_q05",
+              "confidence", "uncertainty"):
+        assert k in out, k
+    assert out["expected_volatility"] == pytest.approx(
+        (0.10 - (-0.08)) / 2.5631, rel=1e-3)
+    assert out["expected_shortfall_q05"] == -0.08
+    assert out["p_underperform"] == pytest.approx(0.34, abs=1e-3)
+    # §G decomposition present with all three sources
+    ub = out["uncertainty_breakdown"]
+    assert set(ub) == {"aleatoric", "epistemic", "data"}
+    assert ub["epistemic"] is not None and ub["data"] is not None
+    # evidence payload mirrors the quantitative fields
+    ev = out["evidence"]["quantitative"]
+    assert ev["expected_volatility"] == out["expected_volatility"]
+    assert ev["uncertainty_breakdown"] == ub
+    assert out["direction"] in {"UP", "DOWN", "NEUTRAL", "ABSTAIN"}
