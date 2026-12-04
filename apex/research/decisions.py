@@ -149,6 +149,7 @@ def decide_market(
     config: DirectionConfig | None = None,
     persist: bool = True,
     external: bool = False,
+    ablation: bool = False,
 ) -> dict[str, Any]:
     """One conclusion per security for ``market`` at ``horizon``.
 
@@ -238,7 +239,10 @@ def decide_market(
                  "oof_metrics": fitted.get("oof_metrics"),
                  "coef": fitted.get("coef"),
                  "members": oof_res["members"],
-                 "n_oof": oof_res["n_rows"]},
+                 "n_oof": oof_res["n_rows"],
+                 **({"ablation": meta_mod.ablation_stats(
+                     oof_res["oof"], oof_res["member_cols"])}
+                    if ablation else {})},
         "counts": _counts(rows),
         "rankings": rankings,
         "decisions": rows,
@@ -329,6 +333,38 @@ def _decide_one(
         uncertainty = round(
             (band.get("q95", 0) - band.get("q05", 0)) / 2.0, 5)
 
+    # §A completion — volatility, tail risk, underperformance prob
+    expected_vol = None
+    expected_shortfall = None
+    if band:
+        q05, q95 = band.get("q05"), band.get("q95")
+        if q05 is not None and q95 is not None:
+            # normal-approx sigma from the 90% band width
+            expected_vol = round((q95 - q05) / 2.5631, 5)
+        expected_shortfall = q05  # worst-tail quantile proxy (honest:
+        # labelled as q05, not a fitted ES)
+    p_under = round(1 - p_out, 4) if p_out is not None else None
+
+    # §G — decompose uncertainty into its three honest sources
+    data_unc = 1.0 if fresh["stale"] else \
+        min(1.0, max(0.0, (fresh.get("age_days") or 0)
+                     / cfg.max_data_staleness_days))
+    uncertainty_breakdown = {
+        # aleatoric: inherent dispersion of the return forecast
+        "aleatoric": uncertainty,
+        # epistemic: disagreement among member models
+        "epistemic": round(spread, 4) if n_members else None,
+        # data: staleness/missing-input penalty
+        "data": round(data_unc, 4),
+    }
+    # composite confidence: penalized by all three sources
+    conf = None
+    if uncertainty is not None:
+        conf = round(max(0.0, min(1.0,
+                   1.0 - uncertainty * 4.0
+                   - (spread if n_members else 0.5) * 0.5
+                   - data_unc * 0.5)), 4)
+
     # expected excess vs benchmark: benchmark drift proxy = 0 for the
     # horizon (honest: we don't forecast the index here)
     e_excess = e_ret  # absolute; benchmark-relative needs bench forecast
@@ -348,9 +384,15 @@ def _decide_one(
         "p_down": round(1 - p_out, 4) if p_out is not None else None,
         "p_neutral": p_neutral_band,
         "p_positive_return": p_pos,
+        "p_negative_return": p_neg,
+        "p_underperform": p_under,
         "p_outperform": p_out,
         "expected_return": e_ret,
         "expected_excess_return": e_excess,
+        "expected_volatility": expected_vol,
+        "expected_shortfall_q05": expected_shortfall,
+        "confidence": conf,
+        "uncertainty_breakdown": uncertainty_breakdown,
         "predictive_distribution": (
             {k: band.get(k) for k in
              ("q05", "q25", "median", "q75", "q95")} if band else None),
@@ -365,7 +407,28 @@ def _decide_one(
         "model_versions": {"meta": "logistic_oof_v1",
                            "members": members},
         "evidence": {
-            "quantitative": True,
+            "quantitative": {
+                "p_up": round(p_out, 4) if p_out is not None else None,
+                "p_down": round(1 - p_out, 4)
+                if p_out is not None else None,
+                "p_neutral": p_neutral_band,
+                "p_positive_return": p_pos,
+                "p_negative_return": p_neg,
+                "p_underperform": p_under,
+                "expected_return": e_ret,
+                "expected_excess_return": e_excess,
+                "expected_volatility": expected_vol,
+                "expected_shortfall_q05": expected_shortfall,
+                "uncertainty": uncertainty,
+                "uncertainty_breakdown": uncertainty_breakdown,
+                "confidence": conf,
+                "member_spread": round(spread, 4),
+                "n_members": n_members,
+                "regime": regime,
+                "meta_method": cfg.meta_method,
+                "neutral_band": cfg.neutral_band,
+                "up_p": cfg.up_p, "down_p": cfg.down_p,
+            },
             "provenance": "ml.meta OOF + ml.quantile bands + costs",
         },
     }
@@ -516,7 +579,7 @@ def resolve_directions(
         preds = [{
             "symbol": r.symbol, "direction": r.direction,
             "p_up": r.p_up, "expected_return": r.expected_return,
-            "as_of": r.as_of_date,
+            "as_of": r.as_of_date, "regime": r.regime or "",
         } for r in rows]
 
     if not preds:
@@ -581,7 +644,8 @@ def resolve_directions(
     return out
 
 
-def _eval_metrics(results: list[dict]) -> dict[str, Any]:
+def _eval_metrics(results: list[dict], *,
+                  _nested: bool = False) -> dict[str, Any]:
     if not results:
         return {"error": "nothing resolved yet"}
     n = len(results)
@@ -630,11 +694,20 @@ def _eval_metrics(results: list[dict]) -> dict[str, Any]:
         top_k = {"top5_mean_ret": round(float(np.mean(
             [r["realized_return"] for r in ranked])), 5),
             "universe_mean_ret": round(float(np.mean(allr)), 5)}
+    by_regime: dict[str, Any] = {}
+    if not _nested:
+        groups: dict[str, list[dict]] = {}
+        for r in results:
+            groups.setdefault(r.get("regime") or "unknown", []).append(r)
+        for reg, sub in groups.items():
+            if len(sub) >= 10 and len(sub) < len(results):
+                by_regime[reg] = _eval_metrics(sub, _nested=True)
     return {
         "n_decided": len(decided), "n_abstain": n - len(decided),
         "directional_accuracy": round(acc, 4) if acc is not None else None,
         "precision": prec, "calibration": calib,
         "rank_ic_p_up": ic, "top_k": top_k,
+        "by_regime": by_regime,
         "note": ("resolved on stored daily bars; delisted/suspended "
                  "names drop out silently — treat as exploratory until "
                  "survivorship-free universe exists"),

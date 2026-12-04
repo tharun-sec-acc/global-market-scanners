@@ -1275,6 +1275,8 @@ def quantile_cmd(market: str, horizon: str, symbol: str, limit: int,
               help="Meta-combiner: OOF logistic stack, DMA, or BMA")
 @click.option("--external", is_flag=True,
               help="Attach macro/COT/news-attention feature families")
+@click.option("--ablation", is_flag=True,
+              help="§C leave-one-member-out incremental-value test")
 @click.option("--explain", "explain_n", type=int, default=0,
               help="Attach §8 explanations to top-N decided rows "
                    "(0=off; template always on when >0)")
@@ -1284,8 +1286,8 @@ def quantile_cmd(market: str, horizon: str, symbol: str, limit: int,
 def decide_cmd(market: str, horizon: str, models: str, limit: int,
                n_splits: int, train_size: int, test_size: int,
                up_p: float, down_p: float, meta_method: str,
-               external: bool, explain_n: int, no_llm: bool,
-               no_persist: bool) -> None:
+               external: bool, ablation: bool, explain_n: int,
+               no_llm: bool, no_persist: bool) -> None:
     """Unified UP/DOWN/NEUTRAL/ABSTAIN decision per security+ horizon.
 
     The central product: OOF-stacked calibrated probabilities +
@@ -1306,7 +1308,8 @@ def decide_cmd(market: str, horizon: str, models: str, limit: int,
     out = decisions.decide_market(
         market, horizon=horizon, models=names, limit=limit,
         n_splits=n_splits, train_size=train_size, test_size=test_size,
-        config=cfg, persist=not no_persist, external=external)
+        config=cfg, persist=not no_persist, external=external,
+        ablation=ablation)
     if explain_n > 0 and "decisions" in out:
         from apex.research import explain as explain_mod
         out = explain_mod.explain_decisions(

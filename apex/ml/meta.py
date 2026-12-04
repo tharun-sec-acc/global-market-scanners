@@ -201,6 +201,41 @@ def meta_predict(fitted: dict[str, Any], X_members: np.ndarray,
     return meta.predict_proba(X)[:, 1]
 
 
+def ablation_stats(oof: pd.DataFrame, member_cols: list[str], *,
+                   seed: int = 42) -> dict[str, Any]:
+    """§C incremental-value test — leave-one-member-out refits.
+
+    For each member, refits the logistic meta WITHOUT it on the same
+    OOF rows and reports the metric delta vs the full ensemble.
+    Positive delta = the member adds measurable OOS value; ~0/negative
+    = redundant weight should shrink (sophistication ≠ influence).
+    """
+    full = fit_meta(oof, member_cols, seed=seed)
+    if "error" in full:
+        return full
+    base = full["oof_metrics"]
+    out = {"full": base, "deltas": {}, "redundant": []}
+    for drop in member_cols:
+        keep = [c for c in member_cols if c != drop]
+        if len(keep) < 2:
+            continue
+        sub = fit_meta(oof, keep, seed=seed)
+        if "error" in sub:
+            out["deltas"][drop] = {"error": sub["error"]}
+            continue
+        m = sub["oof_metrics"]
+        d_auc = round(base["auc"] - m["auc"], 4)
+        d_ll = round(m["log_loss"] - base["log_loss"], 4)
+        out["deltas"][drop] = {
+            "auc_without": m["auc"], "delta_auc": d_auc,
+            "delta_logloss": d_ll,
+            "adds_value": bool(d_auc > 0.005 or d_ll < -0.005),
+        }
+        if not out["deltas"][drop]["adds_value"]:
+            out["redundant"].append(drop)
+    return out
+
+
 def member_latest_scores(
     dataset: dict[str, Any],
     model_names: list[str],
@@ -445,5 +480,5 @@ __all__ = [
     "member_oof_predictions", "fit_meta", "meta_predict",
     "member_latest_scores", "disagreement_stats",
     "dma_weights", "bma_weights", "bma_predict",
-    "regime_meta_weights", "regime_predict",
+    "regime_meta_weights", "regime_predict", "ablation_stats",
 ]

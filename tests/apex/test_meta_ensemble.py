@@ -153,3 +153,26 @@ def test_attach_external_macro_asof_no_future_leak():
             assert (vals <= 10.5).all()
     finally:
         macro_conn.fred_series = orig
+
+
+# ------------------------------------------------------------------ ablation
+
+def test_ablation_stats_reports_member_value():
+    """?C: leave-one-out refits must report per-member deltas."""
+    oof = _oof()
+    out = meta_mod.ablation_stats(oof, ["p_m1", "p_m2", "p_m3"])
+    assert "full" in out and "deltas" in out
+    assert set(out["deltas"]) == {"p_m1", "p_m2", "p_m3"}
+    for name, d in out["deltas"].items():
+        assert "delta_auc" in d and "adds_value" in d
+    # m1 carries most signal ? dropping it should hurt more than m2
+    assert out["deltas"]["p_m1"]["delta_auc"] >= \
+        out["deltas"]["p_m2"]["delta_auc"]
+
+
+def test_ablation_too_few_members_errors():
+    oof = _oof(80)
+    out = meta_mod.ablation_stats(oof, ["p_m1"])
+    # single member -> fit_meta needs >=60 rows w/ both classes; here it
+    # has 80 so it may still fit, but deltas must be empty (keep<2)
+    assert out.get("deltas", {}) == {}

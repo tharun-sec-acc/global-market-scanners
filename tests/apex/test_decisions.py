@@ -184,3 +184,28 @@ def test_direction_config_defaults():
     cfg = decisions.DirectionConfig()
     assert cfg.up_p > cfg.down_p
     assert cfg.min_members >= 1
+
+
+def test_eval_metrics_by_regime_slice():
+    """?F: accountability sliced per regime, guarded >=10 rows."""
+    rows = []
+    for i in range(30):
+        rows.append({"direction": "UP" if i % 2 else "DOWN",
+                     "p_up": 0.6 + (i % 5) * 0.05,
+                     "realized_return": 0.01 if i % 3 else -0.01,
+                     "regime": "bull" if i < 15 else "bear"})
+    out = decisions._eval_metrics(rows)
+    assert set(out["by_regime"]) == {"bull", "bear"}
+    assert out["by_regime"]["bull"]["n_decided"] == 15
+    # nested call must not recurse into another by_regime level
+    assert "by_regime" not in out["by_regime"]["bull"] or \
+        out["by_regime"]["bull"]["by_regime"] == {}
+
+
+def test_eval_metrics_tiny_regime_group_excluded():
+    rows = [{"direction": "UP", "p_up": 0.7, "realized_return": 0.02,
+             "regime": "bull"} for _ in range(12)] + \
+           [{"direction": "UP", "p_up": 0.7, "realized_return": 0.02,
+             "regime": "crisis"} for _ in range(3)]
+    out = decisions._eval_metrics(rows)
+    assert "crisis" not in out["by_regime"]
