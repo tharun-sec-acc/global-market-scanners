@@ -129,3 +129,62 @@ def test_snapshot_cik_upserts_pit_rows(monkeypatch):
         out2 = secfacts.snapshot_cik(s, sec)
         s.commit()
     assert out2["upserted"] == 0
+
+
+def test_fundamentals_for_symbol_derives_ratios():
+    """sec_xbrl_fy snapshots -> FUND_FEATURES-compatible ratios."""
+    from datetime import date, datetime
+
+    from apex.connectors import secfacts
+    from apex.db import SessionLocal, init_db
+    from apex.models import FundamentalSnapshot, Security
+    from sqlalchemy import delete
+
+    init_db()
+    with SessionLocal() as s:
+        sec = s.query(Security).filter_by(
+            country="US", symbol="FUNDTST").first()
+        if sec is None:
+            sec = Security(country="US", exchange="NASDAQ",
+                           symbol="FUNDTST", name="Fund Test",
+                           provider_refs={"cik": "8888888888"})
+            s.add(sec)
+            s.commit()
+        sid = sec.security_id
+        s.execute(delete(FundamentalSnapshot).where(
+            FundamentalSnapshot.security_id == sid))
+        s.add_all([
+            FundamentalSnapshot(
+                security_id=sid, period_end=date(2024, 12, 31),
+                filed_at=datetime(2025, 2, 15), metric_set="sec_xbrl_fy",
+                metrics={"revenue": 100.0, "net_income": 10.0,
+                         "equity": 200.0, "liabilities": 50.0,
+                         "operating_cash_flow": 15.0, "capex": 5.0,
+                         "eps_diluted": 2.0,
+                         "shares_outstanding": 5e9},
+                source="sec.companyfacts"),
+            FundamentalSnapshot(
+                security_id=sid, period_end=date(2023, 12, 31),
+                filed_at=datetime(2024, 2, 15), metric_set="sec_xbrl_fy",
+                metrics={"revenue": 80.0, "net_income": 8.0},
+                source="sec.companyfacts"),
+        ])
+        s.commit()
+
+    out = secfacts.fundamentals_for_symbol("FUNDTST", price=10.0)
+    assert out["profit_margin"] == 0.1
+    assert out["roe"] == 0.05
+    assert out["debt_equity"] == 0.25
+    assert out["fcf"] == 10.0
+    assert out["revenue_growth"] == 0.25
+    assert out["earnings_growth"] == 0.25
+    assert out["pe_ratio"] == 5.0
+    # equity/shares = 200/5e9 -> bvps tiny -> pb huge; just assert set
+    assert out["pb_ratio"] is not None
+    assert out["ev_ebitda"] is None and out["beta"] is None
+
+    # PIT: as_of before the latest filing must not see FY24 numbers
+    out_old = secfacts.fundamentals_for_symbol(
+        "FUNDTST", price=10.0, as_of=date(2025, 1, 1))
+    assert out_old["xbrl_period_end"] == "2023-12-31"
+    assert out_old["revenue_growth"] is None  # no earlier FY row

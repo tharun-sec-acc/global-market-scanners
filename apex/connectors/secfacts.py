@@ -46,8 +46,9 @@ CONCEPTS: dict[str, tuple[str, str]] = {
     "equity": ("StockholdersEquity", "stock"),
     "cash": ("CashAndCashEquivalentsAtCarryingValue", "stock"),
     "long_term_debt": ("LongTermDebt", "stock"),
+    "shares_outstanding": ("CommonStockSharesOutstanding", "stock"),
 }
-_UNIT_PREF = {"flow": ("USD", "shares"), "stock": ("USD",)}
+_UNIT_PREF = {"flow": ("USD", "shares"), "stock": ("USD", "shares")}
 _CACHE = SETTINGS.data_dir / "sec_facts"
 
 
@@ -256,4 +257,97 @@ def snapshot_cik(session, security, *, fetch: bool = True) -> dict[str, Any]:
             "symbol": security.symbol}
 
 
-__all__ = ["CONCEPTS", "extract_periods", "snapshot_cik"]
+def fundamentals_for_symbol(symbol: str, *, price: float | None = None,
+                            as_of: date | None = None) -> dict[str, Any]:
+    """Latest PIT XBRL fundamentals → ``FUND_FEATURES``-compatible dict.
+
+    Reads ``sec_xbrl_fy`` snapshots (annual frames) for ``symbol`` and
+    derives the ratios ``ml.features`` expects: profit_margin, roe,
+    debt_equity, fcf, revenue_growth, earnings_growth, plus pe/pb when
+    a current ``price`` is supplied. ``ev_ebitda``, ``dividend_yield``
+    and ``beta`` are not derivable from companyfacts — returned as
+    None (honest missingness, not imputation).
+
+    ``as_of`` enforces PIT: only snapshots with ``filed_at <= as_of``
+    are eligible, so backtests can rebuild the fundamental state that
+    was actually knowable on a past date.
+    """
+    from sqlalchemy import select
+
+    from apex.db import SessionLocal, init_db
+    from apex.models import FundamentalSnapshot, Security
+
+    init_db()
+    out: dict[str, Any] = {
+        "pe_ratio": None, "pb_ratio": None, "ev_ebitda": None,
+        "roe": None, "profit_margin": None, "revenue_growth": None,
+        "earnings_growth": None, "debt_equity": None, "fcf": None,
+        "dividend_yield": None, "beta": None,
+        "xbrl_period_end": None, "xbrl_filed_at": None,
+    }
+    with SessionLocal() as s:
+        sec = s.execute(select(Security).where(
+            Security.symbol == symbol.upper(),
+            Security.country == "US")).scalar_one_or_none()
+        if sec is None:
+            out["error"] = f"no US security {symbol}"
+            return out
+        q = select(FundamentalSnapshot).where(
+            FundamentalSnapshot.security_id == sec.security_id,
+            FundamentalSnapshot.metric_set == "sec_xbrl_fy",
+        ).order_by(FundamentalSnapshot.period_end.desc())
+        rows = s.execute(q.limit(12)).scalars().all()
+        if as_of:
+            cutoff = datetime.combine(as_of, datetime.max.time())
+            rows = [r for r in rows
+                    if r.filed_at is None or r.filed_at <= cutoff]
+        rows = rows[:2]
+        if not rows:
+            out["error"] = "no sec_xbrl_fy snapshots — run `apex sec-facts`"
+            return out
+        cur, prev = rows[0], (rows[1] if len(rows) > 1 else None)
+        m = cur.metrics or {}
+        out["xbrl_period_end"] = str(cur.period_end)
+        out["xbrl_filed_at"] = str(cur.filed_at) if cur.filed_at else None
+
+        rev = m.get("revenue") or m.get("revenue_606")
+        ni = m.get("net_income")
+        eq = m.get("equity")
+        liab = m.get("liabilities")
+        ocf = m.get("operating_cash_flow")
+        capex = m.get("capex")
+        eps = m.get("eps_diluted")
+        shares = m.get("shares_outstanding")
+
+        def _safe(num, den):
+            if num is None or den in (None, 0):
+                return None
+            return round(float(num) / float(den), 6)
+
+        out["profit_margin"] = _safe(ni, rev)
+        out["roe"] = _safe(ni, eq)
+        out["debt_equity"] = _safe(liab, eq)
+        if ocf is not None and capex is not None:
+            out["fcf"] = round(float(ocf) - float(capex), 2)
+        if prev is not None:
+            pm = prev.metrics or {}
+            prev_rev = pm.get("revenue") or pm.get("revenue_606")
+            prev_ni = pm.get("net_income")
+            out["revenue_growth"] = _safe(
+                (rev - prev_rev) if rev is not None and prev_rev else None,
+                prev_rev)
+            out["earnings_growth"] = _safe(
+                (ni - prev_ni) if ni is not None and prev_ni else None,
+                prev_ni)
+        if price is not None and price > 0:
+            if eps:
+                out["pe_ratio"] = round(price / float(eps), 4)
+            if eq and shares:
+                bvps = float(eq) / float(shares)
+                if bvps:
+                    out["pb_ratio"] = round(price / bvps, 4)
+    return out
+
+
+__all__ = ["CONCEPTS", "extract_periods", "snapshot_cik",
+           "fundamentals_for_symbol"]

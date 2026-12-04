@@ -240,3 +240,23 @@ def lgbm_classifier(**kw) -> Any:
     kw.setdefault("random_state", 42)
     kw.setdefault("verbose", -1)
     return LGBMClassifier(**kw)
+
+
+def lgbm_ranker(**kw) -> Any:
+    """LightGBM LambdaRank — learning-to-rank objective.
+
+    ``fit`` requires ``group`` (per-date cross-section sizes); callers
+    must go through ``zoo.evaluate_ranker`` which supplies them from
+    the dataset's date groups. Labels are graded relevance —
+    ``evaluate_ranker`` converts continuous scores to int grades.
+    """
+    from lightgbm import LGBMRanker
+    kw.setdefault("objective", "lambdarank")
+    kw.setdefault("metric", "ndcg")
+    kw.setdefault("ndcg_eval_at", [10, 50])
+    kw.setdefault("num_leaves", 15)
+    kw.setdefault("learning_rate", 0.05)
+    kw.setdefault("reg_lambda", 1.0)
+    kw.setdefault("random_state", 42)
+    kw.setdefault("verbose", -1)
+    return LGBMRanker(**kw)

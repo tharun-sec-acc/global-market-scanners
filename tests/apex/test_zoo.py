@@ -241,3 +241,44 @@ def test_promote_and_registry(db=None):
     # invalid status rejected
     with pytest.raises(ValueError):
         zoo.promote("rf_clf", status="bogus")
+
+
+def test_lgbm_rank_end_to_end():
+    """LTR path: per-date groups -> LambdaRank -> mean rank IC."""
+    pytest.importorskip("lightgbm")
+    rng = np.random.default_rng(7)
+    n_dates, n_syms = 60, 12
+    rows = []
+    yrows = []
+    base = pd.Timestamp("2023-01-02")
+    for d in range(n_dates):
+        date = base + pd.offsets.BDay(d)
+        f0 = rng.normal(size=n_syms)
+        for s in range(n_syms):
+            rows.append({"date": date, "symbol": f"R{s}",
+                         "f0": f0[s], "f1": rng.normal()})
+            yrows.append({"date": date, "symbol": f"R{s}",
+                          "y": float(pd.Series(f0).rank(pct=True).iloc[s])})
+    Xdf = pd.DataFrame(rows)
+    ydf = pd.DataFrame(yrows)
+    ds = {"X": Xdf, "y": ydf, "task": "A_rank", "horizon": "20d",
+          "feature_names": ["f0", "f1"], "meta": {}}
+    out = zoo.train_eval("lgbm_rank", ds)
+    assert "error" not in out, out.get("error")
+    assert out["task"] == "ranking"
+    assert out["test"]["mean_rank_ic"] is not None
+    assert out["test"]["mean_rank_ic"] > 0.3  # f0 drives the label
+
+
+def test_evaluate_ranker_rejects_noncontiguous_groups():
+    """Honest failure: interleaved groups must not silently misfit."""
+    rng = np.random.default_rng(0)
+    n = 200
+    X = rng.normal(size=(n, 3))
+    y = rng.random(n)
+    groups = np.tile(np.arange(20), 10)  # interleaved -> non-contiguous
+    out = zoo.evaluate_ranker(
+        lambda: None, X, y, groups=groups, model_name="x")
+    # factory never reached — contiguity checked first? order: mask,
+    # sizes, contiguity -> error before fit
+    assert "error" in out

@@ -1,7 +1,7 @@
 # HANDOFF — global-market-scanners / APEX
 
 **Audience**: the next LLM (or human) continuing this repo.
-**Last verified**: 278 tests passing, Python 3.14 venv, Windows/PowerShell.
+**Last verified**: 307 tests passing, Python 3.14 venv, Windows/PowerShell.
 **Read this first**, then `docs/RUNBOOK.md` (commands), `docs/METHODOLOGY.md`
 (quant rationale), `docs/KNOWN_LIMITATIONS.md` (numbered caveats 1–42).
 
@@ -21,8 +21,9 @@
 - Tests: `.\.venv\Scripts\python.exe -m pytest tests/apex -q`
   (isolated sqlite + tmp data dir via env vars set inside the test files).
 - CLI: `.\.venv\Scripts\python.exe -m apex <cmd>` — full list in RUNBOOK §2.
-- Price store: `data/prices/<CC>/<SYM>.parquet`, ~382 files, ~1y daily bars.
-  This shallow history is the **binding constraint** on every ML number.
+- Price store: `data/prices/<CC>/<SYM>.parquet` — US ~10y daily bars
+  (379 syms, backfilled); IN backfill in progress (~1.7k files and
+  counting, 5y target). IN depth is still the binding constraint.
 - DB: `data/apex.db` (SQLite). `fundamental_snapshots` accrues via the
   `fundamental_analysis` worker (~241 rows after one manual run).
 
@@ -30,12 +31,12 @@
 
 | Check | Result |
 |---|---|
-| `pytest tests/apex -q` | **278 passed, 1 skipped** |
-| `apex zoo-status` | 45 models registered, ~27 runnable, rest dep/stub-gated |
+| `pytest tests/apex -q` | **307 passed, 1 skipped** |
+| `apex zoo-status` | ~46 models registered, ~28 runnable, rest dep/stub-gated |
 | `apex decide -m US --horizon 20d` | live UP/DOWN/NEUTRAL/ABSTAIN snapshots persisted |
 | `apex source-status [--probe]` | 119-source audited catalogue |
 
-If tests drop below 278 or `zoo-status` runnable count drops, something
+If tests drop below 307 or `zoo-status` runnable count drops, something
 regressed — investigate before adding features.
 
 ## 2. What is DONE (verified working, don't rebuild)
@@ -88,7 +89,15 @@ regressed — investigate before adding features.
 - `importance.py` — permutation feature importance on held-out tail.
 - `meta.py` — OOF member predictions → logistic stack (meta on OOF rows
   only) + **DMA** (recency-decayed OOF loss), **BMA** (BIC-weighted
-  subsets), **regime-aware** weighting. `decide --meta-method` selects.
+  subsets), **regime-aware** weighting, **`ablation_stats`** (leave-one-
+  member-out OOF refits → per-family incremental AUC/logloss).
+  `decide --meta-method` selects; `decide --ablation` reports deltas.
+- `rankeval.py` — cross-sectional ranking metrics: per-date rank IC +
+  IC IR, NDCG@k, precision@k, top-decile spread; `eval_ensemble_
+  predictions` on the persisted ledger; `apex rank-eval` CLI.
+- `zoo.evaluate_ranker` + `lgbm_rank` — LightGBM LambdaRank LTR routed
+  by `kind="ranking"`; per-date groups recovered from dataset keys,
+  relevance = int(4·y) grades, metric = mean per-date rank IC.
 - `external.py` — opt-in external feature families (`decide --external`,
   `build_dataset(external=True)`): FRED/COT macro panels + per-symbol
   GDELT/Google-News attention, asof-joined PIT.
@@ -101,8 +110,13 @@ regressed — investigate before adding features.
 - `research/drift.py` — §9 drift detection over `direction_evals`
   history: accuracy/calibration/coverage/IC drift vs trailing baseline.
   `apex drift -m US --horizon 20d`.
-- `docs/MODEL_INVENTORY.md` — honest §3 coverage audit: 43 zoo models,
-  what runs, what's stubbed, priority gaps.
+- `connectors/secfacts.py` — SEC companyfacts → PIT `sec_xbrl_*`
+  snapshots (real `filed` dates, restatement-aware); live-verified
+  AAPL 185 periods. `fundamentals_for_symbol()` bridges latest FY
+  snapshots → `FUND_FEATURES` ratios (PIT via `as_of`) for
+  `build_dataset(fund_by_symbol=...)`.
+- `docs/MODEL_INVENTORY.md` — honest §3 coverage audit: runnable vs
+  stubbed, priority gaps.
 
 ### Product layer (`apex/research/`)
 - `recommender.py` — `recommend_market()`: ranked picks per market with
@@ -129,13 +143,13 @@ status api init-db ml-models eval-models llm-bench`
 | Time-series foundation models | **PARTIAL** — chronos-forecasting + timesfm installed; `apex/ml/foundation.py` adapters + `foundation-eval` CLI verified live on Chronos; TimesFM adapter written, unverified | Univariate only; forecast ≠ ranking signal; weights auto-download from HF |
 | Graph models (GCN/GraphSAGE), RL (PPO/A2C) | torch now present; still need torch_geometric/stable_baselines3 + **relationship data** / env specs | Graph needs supplier/customer/ownership data; RL is allocation research only, never live trading |
 | CatBoost, hmmlearn | catboost **installed + runnable**; hmmlearn still no cp314 wheel — `gmm` regime runner added as honest alternative | — |
-| Fiscal-period PIT fundamentals | needs statement-level `filed_at` (EDGAR companyfacts parse) | Snapshot-level PIT exists; accrues via worker runs |
+| ~~Fiscal-period PIT fundamentals~~ | **DONE (US)** — `connectors/secfacts.py` companyfacts → `sec_xbrl_fy/q*` snapshots with real `filed_at`; `apex sec-facts SYM`; `fundamentals_for_symbol()` feeds `fund_by_symbol`. India still needs MCA/BSE XBRL (data.gov.in needs OGD key) |
 | Survivorship-free universe, delisted securities, SME (India) | **data source absent** | yfinance doesn't serve delisted history reliably |
 | Financial NLP embeddings / knowledge graph | embedding model decision + relation data | Lexical `search` is the shipped interim |
 | Event-impact features (Task F) | event-study infra exists; per-event-type label builders thin | Needs more event history to be meaningful |
-| ~~Stacking/meta-learner~~ | **DONE** — `apex/ml/meta.py` (OOF stacking, logistic meta, disagreement stats) + `apex/research/decisions.py` unified engine + `direction_predictions`/`direction_evals` tables + `decide`/`decide-resolve` CLI | Meta trains on OOF only; UP/DOWN/NEUTRAL/ABSTAIN per horizon |
+| ~~Stacking/meta-learner~~ | **DONE** — `apex/ml/meta.py` (OOF stacking, logistic meta, disagreement stats, DMA/BMA/regime combiners, `ablation_stats`) + `apex/research/decisions.py` unified engine: §A fields (p_pos/p_neg/p_neutral, p_outperform/p_underperform, expected return/excess, quantile distribution, expected vol, ES-q05, confidence) + §G uncertainty decomposition (aleatoric/epistemic/data) persisted in `direction_predictions.evidence`; `direction_evals` accountability now sliced `by_regime`; `decide`/`decide-resolve`/`decide --ablation` CLI | Meta trains on OOF only; UP/DOWN/NEUTRAL/ABSTAIN per horizon |
 | Learned ensemble weights / per-market model selection | **PARTIAL** — meta-model exists for `decide`; `recommend` still fixed DEFAULT_MODELS | Auto-select per market per task still open |
-| ~~DMA/BMA/regime-aware meta variants~~ | **DONE** — `dma_weights`, `bma_weights`/`bma_predict`, `regime_meta_weights`/`regime_predict` in `ml/meta.py`; `DirectionConfig.meta_method` dispatches in `decide_market` | Rank aggregation/LTR/correlation-aware selection still open |
+| ~~DMA/BMA/regime-aware meta variants~~ | **DONE** — `dma_weights`, `bma_weights`/`bma_predict`, `regime_meta_weights`/`regime_predict` in `ml/meta.py`; `DirectionConfig.meta_method` dispatches in `decide_market`; `ablation_stats` (§C incremental value) via `decide --ablation` | Rank aggregation/correlation-aware selection still open; `lgbm_rank` LTR objective now runnable |
 | Explanation depth (§D 20-field) | **DONE pass 2** — `research/explain.py`: template for all rows + Ollama narrative top-N (`decide --explain`), evidence = verified fields only | LLM narrative quality unverified live (needs Ollama running) |
 | Ranking views §E | **PARTIAL** — 7 boards in decide payload (upside/downside/outperform/risk-adj/agreement/uncertainty/downside-risk); sector/mcap splits need fundamentals join | Universe = dataset limit, not full exchange |
 | External data programme | **DONE pass 2** — SEC XBRL/GDELT/WB/IMF/ECB/CFTC/OpenAlex/Crossref adapters live-verified; `--external` feature families wired into `build_dataset`; `docs/data_sources/SOURCE_STATUS.md` | Key-gated sources (FRED/EODHD/TwelveData) stubbed honestly — set env keys to activate |
@@ -179,9 +193,11 @@ status api init-db ml-models eval-models llm-bench`
    best model *per market per task*, persist choice in `model_registry`,
    have `recommend` consume it instead of fixed DEFAULT_MODELS.
 5. ~~Stacking ensemble~~ — **done**: `ml/meta.py` OOF stack +
-   `research/decisions.py` unified engine; next upgrades are
-   regime-aware weighting, DMA/BMA, and wiring `recommend` to consume
-   meta probabilities instead of fixed votes.
+   `research/decisions.py` unified engine; regime-aware weighting,
+   DMA/BMA, and §C ablation also landed. Next: wire `recommend` to
+   consume meta probabilities instead of fixed votes, and DLQ/
+   WebSocket ingestion for real-time decision refresh (not built —
+   batch `apex decide` runs are the current path).
 6. **If torch gets installed**: start with MLP + simple LSTM on the
    existing panel (features already causal); every arch must pass
    `wf-eval` before joining ensembles.

@@ -177,6 +177,14 @@ ZOO: dict[str, dict[str, Any]] = {
                                       learning_rate=0.05,
                                       reg_lambda=1.0, random_state=42,
                                       verbose=-1)},
+    "lgbm_rank": {
+        "family": "tree", "kind": "ranking",
+        "deps": ["lightgbm"],
+        "note": "LambdaRank LTR — needs per-date groups; routed via "
+                "evaluate_ranker (train_eval kind='ranking')",
+        "factory": lambda: __import__(
+            "apex.ml.models", fromlist=["lgbm_ranker"]
+        ).lgbm_ranker()},
     "catboost_clf": {
         "family": "tree", "kind": "classification",
         "deps": ["catboost"],
@@ -456,6 +464,153 @@ def evaluate_regressor(
     return out
 
 
+def _date_groups(ds: dict[str, Any]) -> np.ndarray | None:
+    """Per-row cross-section group ids (dates) aligned with _xy_arrays.
+
+    Replicates the same inner-join so group ids line up row-for-row
+    with the (X, y) arrays ``_xy_arrays`` returns.
+    """
+    import pandas as pd
+
+    Xdf, ydf = ds["X"], ds["y"]
+    keys = [k for k in ("date", "symbol") if k in Xdf.columns]
+    ycol = [c for c in ydf.columns if c not in keys]
+    if not (keys and ycol and all(k in ydf.columns for k in keys)):
+        return None
+    m = Xdf[keys].merge(ydf[keys + [ycol[0]]], on=keys, how="inner")
+    # same inner-join _xy_arrays performs → row order identical
+    return pd.factorize(m["date"].astype(str))[0]
+
+
+def _group_sizes(g: np.ndarray) -> list[int]:
+    """Run-length group sizes — rows must be group-contiguous."""
+    sizes: list[int] = []
+    for gv in pd_unique_runs(g):
+        sizes.append(int((g == gv).sum()))
+    return sizes
+
+
+def pd_unique_runs(g: np.ndarray):
+    """Unique values in order of first appearance (groups contiguous)."""
+    seen: dict[Any, None] = {}
+    for v in g:
+        seen.setdefault(v, None)
+    return list(seen)
+
+
+def evaluate_ranker(
+    model_factory: Any,
+    X: Any,
+    y: Any,
+    *,
+    groups: np.ndarray,
+    model_name: str,
+    features: list[str] | None = None,
+    target: str = "ltr",
+    train_frac: float = 0.6,
+    val_frac: float = 0.2,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Learning-to-rank evaluation — LambdaRank with per-date groups.
+
+    ``y`` is treated as a relevance score in [0,1] (e.g. task A_rank
+    cross-sectional pctile) and graded to int relevance 0-3 per row —
+    ordering within each date group is what lambdarank consumes.
+    Metrics: mean per-date Spearman rank IC on the held-out tail.
+    """
+    import pandas as pd
+
+    X, y = ev._as_arrays(X, y)
+    groups = np.asarray(groups)
+    n = len(y)
+    if n < 60 or len(groups) != n:
+        return {"error": f"need >=60 aligned rows, have {n} "
+                         f"(groups={len(groups)})"}
+    mask = np.isfinite(y)
+    X, y, groups = X[mask], y[mask], groups[mask]
+    n = len(y)
+    if n < 60:
+        return {"error": "too few finite labels after NaN drop"}
+    # groups must be contiguous runs or lambdarank silently mis-groups
+    runs = _group_sizes(groups)
+    if sum(runs) != n or len(runs) == 0:
+        return {"error": "degenerate groups"}
+    # verify contiguity: each unique id appears in exactly one run
+    seen: set[Any] = set()
+    prev = object()
+    contiguous = True
+    for gv in groups:
+        if gv != prev:
+            if gv in seen:
+                contiguous = False
+                break
+            seen.add(gv)
+            prev = gv
+    if not contiguous:
+        return {"error": "groups not contiguous — sort by date first"}
+
+    splits = ev.time_split(n, train_frac=train_frac, val_frac=val_frac)
+    # relevance grades: monotone map of y into {0,1,2,3}
+    grades = np.clip((y * 4).astype(int), 0, 3)
+
+    def _fit_predict(idx_tr, idx_ev):
+        factory = model_factory() if callable(model_factory) \
+            else model_factory
+        gtr = groups[idx_tr]
+        sizes = []
+        cur = gtr[0]
+        c = 0
+        for gv in gtr:
+            if gv == cur:
+                c += 1
+            else:
+                sizes.append(c)
+                cur, c = gv, 1
+        sizes.append(c)
+        try:
+            factory.fit(X[idx_tr], grades[idx_tr], group=sizes)
+        except Exception as exc:  # noqa: BLE001
+            return None, f"fit failed: {exc}"
+        return factory.predict(X[idx_ev]), None
+
+    pred_te, err = _fit_predict(splits["train"], splits["test"])
+    if err:
+        return {"error": err}
+    # per-date rank IC on test rows (groups within test split)
+    ics = []
+    gte = groups[splits["test"]]
+    yte = y[splits["test"]]
+    pte = np.asarray(pred_te, dtype=float)
+    for gv in pd_unique_runs(gte):
+        m = gte == gv
+        if m.sum() >= 10 and np.std(yte[m]) > 0:
+            try:
+                from scipy.stats import spearmanr
+                ics.append(float(spearmanr(pte[m], yte[m]).statistic))
+            except Exception:  # noqa: BLE001
+                pass
+    mean_ic = float(np.mean(ics)) if ics else None
+    out = {
+        "model": model_name, "task": "ranking", "target": target,
+        "n_samples": n, "n_groups": len(runs),
+        "label_transform": "relevance grade = int(4*y) clipped to "
+                            "{0..3}; assumes y in [0,1]",
+        "split": {"method": "contiguous_time",
+                  "train_frac": train_frac, "val_frac": val_frac,
+                  "sizes": {k: int(len(v)) for k, v in splits.items()}},
+        "test": {"mean_rank_ic": round(mean_ic, 4)
+                 if mean_ic is not None else None,
+                 "n_ic_groups": len(ics),
+                 "n": int(len(splits["test"]))},
+        "caveat": ("single contiguous split; per-date IC needs >=10 "
+                   "members per date — small universes yield few groups"),
+    }
+    _register_zoo(model_name=model_name, kind="ranking",
+                  features=features or [], results=out, seed=seed,
+                  status="evaluated")
+    return out
+
+
 def train_eval(
     model_name: str,
     dataset: dict[str, Any],
@@ -482,7 +637,15 @@ def train_eval(
         return ev.evaluate_classifier(
             spec["factory"], X, yv, model_name=model_name,
             features=feats, target=target, task="classification")
-    if label_kind in ("regression", "ranking", "quantile", "volatility",
+    if label_kind == "ranking":
+        groups = _date_groups(dataset)
+        if groups is None:
+            return {"error": "ranking kind needs date+symbol keys in "
+                             "dataset X/y"}
+        return evaluate_ranker(
+            spec["factory"], X, y, groups=groups, model_name=model_name,
+            features=feats, target=target)
+    if label_kind in ("regression", "quantile", "volatility",
                       "state_space", "regime", "allocation", "forecasting",
                       "anomaly"):
         return evaluate_regressor(

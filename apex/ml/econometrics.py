@@ -97,8 +97,14 @@ def kpss_test(x, *, regression: str = "c",
     try:
         from statsmodels.tsa.stattools import kpss
         with np.errstate(all="ignore"):
-            stat, pval, lags, crit = kpss(s, regression=regression,
-                                          nlags=nlags)
+            try:
+                res = kpss(s, regression=regression, nlags=nlags,
+                           result_object=True)
+                stat, pval = res.statistic, res.pvalue
+                crit = res.critical_values
+            except TypeError:  # older statsmodels
+                stat, pval, _lags, crit = kpss(
+                    s, regression=regression, nlags=nlags)
         return {"kpss_stat": round(float(stat), 4),
                 "pvalue": round(float(pval), 4),
                 "critical_5pct": round(float(crit.get("5%", np.nan)), 4)

@@ -47,8 +47,9 @@ correlations** — all feasible on existing bars via statsmodels/arch.
 | SVM/SVR | ✅ `svc_clf svr_reg` |
 | RF/ExtraTrees/GBM/HistGB | ✅ `rf_* et_* hgb_*` |
 | XGBoost/LightGBM/CatBoost | ✅ `xgb_* lgbm_* catboost_*` |
+| LambdaMART (LTR) | ✅ `lgbm_rank` — LightGBM lambdarank via `evaluate_ranker` (per-date groups from dataset keys) |
 | Isolation Forest (anomaly) | ✅ `iso_forest` |
-| KNN, LDA/QDA, AdaBoost, DT, KMeans/DBSCAN/HDBSCAN, LOF, PLS, LambdaMART/RankNet/ListNet, GP | ❌ not wired (sklearn has most; rankers need LTR labels) |
+| KNN, LDA/QDA, AdaBoost, DT, KMeans/DBSCAN/HDBSCAN, LOF, PLS, RankNet/ListNet, GP | ❌ not wired (sklearn has most; other rankers need LTR labels) |
 
 ## DEEP LEARNING — implemented & runnable
 
@@ -90,8 +91,8 @@ SAC/A3C: not implemented.
 | Dynamic model averaging | ✅ `dma_weights` — recency-decayed OOF loss |
 | Bayesian model averaging | ✅ `bma_weights`/`bma_predict` — BIC-weighted subsets |
 | Regime-aware weighting | ✅ `regime_meta_weights`/`regime_predict` (needs regime col in OOF) |
-| Rank aggregation / LTR / correlation-aware selection | ❌ pending |
-| `decide --meta-method logistic|dma|bma` | ✅ wired |
+| Rank aggregation / LTR / correlation-aware selection | ◐ LTR ✅ (`lgbm_rank` + `evaluate_ranker`); rank aggregation/correlation-aware selection ❌ pending |
+| `decide --meta-method logistic|dma|bma` + `--ablation` | ✅ wired; ablation = leave-one-member-out OOF refits |
 
 ## FEATURE FAMILIES (directive §4)
 
@@ -107,7 +108,8 @@ SAC/A3C: not implemented.
    regime/risk features.
 2. **Sequence-native DL** (TCN/PatchTST via neuralforecast or custom)
    — the deep family is MLP/LSTM only.
-3. **LTR/rank objectives** — ranking is the product; LambdaMART would
-   align training with the ranking metric.
+3. ~~**LTR/rank objectives**~~ — ✅ done: `lgbm_rank` (LambdaRank)
+   routed through `zoo.evaluate_ranker` with per-date groups; metric =
+   mean per-date rank IC. RankNet/ListNet still open.
 4. **Graph data** — supplier/customer/ownership edges before any GNN.
 5. **RL** — lowest priority; research-only per directive.
