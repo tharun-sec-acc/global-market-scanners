@@ -98,3 +98,23 @@ def test_briefing_persistence_shape():
     out = br.build_briefing(_payload(rows), market="US",
                             liquidity=False, persist=False)
     assert "persistence" not in out  # persist=False
+
+
+def test_briefing_persists_recommendation_snapshot():
+    from apex.db import SessionLocal, init_db
+    from apex.models import RecommendationSnapshot
+    from sqlalchemy import select
+
+    init_db()
+    rows = [_row("AAA")]
+    out = br.build_briefing(_payload(rows), market="US",
+                            liquidity=False, persist=True)
+    assert "persistence" in out and "error" not in out["persistence"]
+    with SessionLocal() as s:
+        snap = s.execute(select(RecommendationSnapshot).where(
+            RecommendationSnapshot.task == "morning_briefing",
+            RecommendationSnapshot.market == "US")
+        ).scalars().first()
+    assert snap is not None
+    assert snap.payload["briefing"]["verdict"] == "RECOMMENDATION"
+    assert snap.payload["briefing"]["recommendation"]["symbol"] == "AAA"

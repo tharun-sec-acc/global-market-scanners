@@ -20,6 +20,7 @@ from apex.models import (
     Issuer,
     NewsItem,
     Prediction,
+    RecommendationSnapshot,
     PredictionOutcome,
     PolicyExposure,
     RegimeHistory,
@@ -210,6 +211,35 @@ def predictions(
             }
             for p, o, sec in rows
         ]
+
+
+@app.get("/api/briefing")
+def briefing(market: str = "IN", horizon: str = "20d") -> dict:
+    """Latest persisted morning-briefing snapshot for a market.
+
+    Returns the full briefing payload (verdict, recommendation or
+    NO_RECOMMENDATION gate funnel + near-misses) or 404 when the
+    worker has not run yet.
+    """
+    country = "IN" if market.lower() in {"india", "in"} else "US"
+    with SessionLocal() as s:
+        snap = s.execute(
+            select(RecommendationSnapshot)
+            .where(RecommendationSnapshot.market == country,
+                   RecommendationSnapshot.task == "morning_briefing",
+                   RecommendationSnapshot.horizon == horizon)
+            .order_by(desc(RecommendationSnapshot.as_of_date))
+            .limit(1)).scalar_one_or_none()
+    if snap is None:
+        raise HTTPException(404, "no briefing snapshot yet")
+    payload = snap.payload or {}
+    return {
+        "snapshot_id": snap.snapshot_id,
+        "as_of": str(snap.as_of_date),
+        "market": country,
+        "horizon": horizon,
+        **(payload.get("briefing") or payload),
+    }
 
 
 @app.get("/api/regime")
