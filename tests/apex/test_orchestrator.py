@@ -83,7 +83,8 @@ def _seed_event(symbol="TST", materiality=0.9):
 def test_capability_registry_seeded():
     ids = {c.capability_id for c in caps.list_capabilities()}
     assert {"entity.resolve", "events.recent", "ownership.latest",
-            "prices.summary", "market.regime"} <= ids
+            "prices.summary", "market.regime", "insider.activity",
+            "news.recent"} <= ids
 
 
 def test_entity_resolve_capability():
@@ -158,3 +159,48 @@ def test_no_symbol_plan_skips_symbol_caps():
                                    market="IN")
     skipped = [p for p in spec["plan"] if "skipped_reason" in p]
     assert any("symbol" in s["skipped_reason"] for s in skipped)
+
+
+def test_insider_activity_capability():
+    import uuid
+    _seed_security("INSC")
+    from datetime import datetime, timedelta
+    from apex.intelligence.ownership import _emit_event
+    person = f"Test Person {uuid.uuid4().hex[:6]}"
+    _emit_event(
+        event_type=EventType.INSIDER_SELL, symbol="INSC",
+        headline=f"INSIDER SELL INSC 100 @ ₹10 — {person} (Director)",
+        event_date=datetime.utcnow() - timedelta(days=1),
+        materiality=0.5, sentiment=-0.3, direction="negative",
+        evidence={"kind": "insider_trading_pit", "person": person},
+        dedupe_key=f"pit:test:{uuid.uuid4().hex[:8]}", market="IN")
+    res = caps.get_capability("insider.activity").run(
+        {"symbol": "INSC", "market": "IN", "days": 365})
+    assert res.ok
+    assert res.output["n_events"] >= 1
+    assert res.output["n_sell_side"] >= 1
+    assert res.output["events"][0]["person"] == person
+
+
+def test_news_recent_capability():
+    _seed_security("NEWS")
+    from datetime import datetime
+    from apex.db import SessionLocal
+    from apex.models import NewsItem, SourceTier
+    import hashlib
+    import uuid
+    with SessionLocal() as s:
+        s.add(NewsItem(
+            url=f"https://example.com/n{uuid.uuid4().hex[:8]}",
+            title="NEWS wins major contract",
+            publisher="test", feed="test", published_at=datetime.utcnow(),
+            retrieved_at=datetime.utcnow(),
+            content="NEWS contract award details",
+            content_hash=hashlib.sha256(
+                uuid.uuid4().bytes).hexdigest(),
+            source_tier=SourceTier.ESTABLISHED_MEDIA))
+        s.commit()
+    res = caps.get_capability("news.recent").run(
+        {"symbol": "NEWS", "market": "IN", "days": 14})
+    assert res.ok and res.output["n"] >= 1
+    assert res.output["items"][0]["title"].startswith("NEWS")

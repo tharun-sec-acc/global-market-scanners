@@ -274,6 +274,65 @@ def _fundamentals(inputs: dict) -> CapabilityResult:
         limitations=["US XBRL coverage; IN absent"])
 
 
+def _insider_activity(inputs: dict) -> CapabilityResult:
+    from apex.intelligence.insider import (insider_history,
+                                           insider_summary,
+                                           pledge_history)
+    cid = "insider.activity"
+    sym = (inputs.get("symbol") or "").upper().split(".")[0]
+    mkt = (inputs.get("market") or "IN").upper()
+    days = int(inputs.get("days", 180))
+    if not sym:
+        return CapabilityResult(cid, False, error="symbol required")
+    events = insider_history(sym, days=days, market=mkt)
+    pledges = pledge_history(sym, market=mkt)
+    buys = sum(1 for e in events if e.get("direction") == "positive")
+    sells = sum(1 for e in events if e.get("direction") == "negative")
+    return CapabilityResult(
+        cid, True,
+        output={"symbol": sym, "days": days, "n_events": len(events),
+                "n_buy_side": buys, "n_sell_side": sells,
+                "events": events[:15], "pledges": pledges[:4]},
+        evidence=[{"kind": "insider_events", "n": len(events)},
+                  {"kind": "pledge_snapshots", "n": len(pledges)}],
+        limitations=[
+            "PIT Reg-7 XBRL coverage starts ~May 2026 — earlier "
+            "disclosures may be absent",
+            "pledge pct_of_promoter is a derived ratio",
+            "disclosed transactions are not conviction signals"])
+
+
+def _news_recent(inputs: dict) -> CapabilityResult:
+    from datetime import datetime, timedelta
+    from sqlalchemy import or_, select
+    from apex.db import SessionLocal
+    from apex.models import NewsItem
+    cid = "news.recent"
+    sym = (inputs.get("symbol") or "").upper().split(".")[0]
+    mkt = (inputs.get("market") or "IN").upper()
+    days = int(inputs.get("days", 14))
+    if not sym:
+        return CapabilityResult(cid, False, error="symbol required")
+    since = datetime.utcnow() - timedelta(days=days)
+    with SessionLocal() as s:
+        rows = s.execute(select(NewsItem).where(
+            NewsItem.retrieved_at >= since,
+            or_(NewsItem.title.ilike(f"%{sym}%"),
+                NewsItem.content.ilike(f"%{sym}%")))
+            .order_by(NewsItem.published_at.desc().nullslast())
+            .limit(40)).scalars().all()
+    out = [{"title": n.title[:200], "publisher": n.publisher,
+            "feed": n.feed, "tier": n.source_tier.value,
+            "published_at": str(n.published_at),
+            "url": n.url[:200]} for n in rows[:25]]
+    return CapabilityResult(
+        cid, True, output={"symbol": sym, "days": days,
+                           "items": out, "n": len(out)},
+        evidence=[{"kind": "news_items", "n": len(out)}],
+        limitations=["symbol matched on title/content text — "
+                     "no entity link guarantee"])
+
+
 def _regime(inputs: dict) -> CapabilityResult:
     from sqlalchemy import select
     from apex.db import SessionLocal
@@ -305,6 +364,12 @@ def _seed_registry() -> None:
         Capability("ownership.latest", "Ownership snapshot", "retrieval",
                    "latest quarterly shareholding + QoQ deltas",
                    fn=_ownership),
+        Capability("insider.activity", "Insider & pledge activity",
+                   "retrieval",
+                   "PIT Reg-7 insider trades + promoter pledge levels",
+                   fn=_insider_activity),
+        Capability("news.recent", "Recent news mentions", "retrieval",
+                   "news_items mentioning the symbol", fn=_news_recent),
         Capability("intel.summary", "Intelligence digest", "retrieval",
                    "grouped recent verified events", fn=_intel_summary),
         Capability("prices.summary", "Price statistics", "quant",

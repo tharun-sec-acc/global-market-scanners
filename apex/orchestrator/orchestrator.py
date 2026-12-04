@@ -43,6 +43,10 @@ _PLANS: dict[str, list[dict[str, Any]]] = {
         {"cap": "entity.resolve", "needs_symbol": True},
         {"cap": "prices.summary", "needs_symbol": True},
         {"cap": "events.recent", "needs_symbol": True, "hours": 168},
+        {"cap": "news.recent", "needs_symbol": True, "days": 14,
+         "optional": True},
+        {"cap": "insider.activity", "needs_symbol": True,
+         "days": 180, "optional": True},
         {"cap": "ownership.latest", "needs_symbol": True},
         {"cap": "fundamentals.snapshot", "needs_symbol": True},
         {"cap": "intel.summary", "hours": 48},
@@ -61,6 +65,10 @@ _PLANS: dict[str, list[dict[str, Any]]] = {
         {"cap": "entity.resolve", "needs_symbol": True},
         {"cap": "prices.summary", "needs_symbol": True},
         {"cap": "events.recent", "needs_symbol": True, "hours": 168},
+        {"cap": "news.recent", "needs_symbol": True, "days": 14,
+         "optional": True},
+        {"cap": "insider.activity", "needs_symbol": True, "days": 90,
+         "optional": True},
         {"cap": "ownership.latest", "needs_symbol": True},
         {"cap": "intel.summary", "hours": 48},
     ],
@@ -74,6 +82,10 @@ _PLANS: dict[str, list[dict[str, Any]]] = {
         {"cap": "entity.resolve", "needs_symbol": True},
         {"cap": "prices.summary", "needs_symbol": True},
         {"cap": "events.recent", "needs_symbol": True, "hours": 168},
+        {"cap": "news.recent", "needs_symbol": True, "days": 14,
+         "optional": True},
+        {"cap": "insider.activity", "needs_symbol": True, "days": 90,
+         "optional": True},
         {"cap": "ownership.latest", "needs_symbol": True,
          "optional": True},
         {"cap": "fundamentals.snapshot", "needs_symbol": True,
@@ -94,6 +106,13 @@ _FOLLOWUPS: list[dict[str, Any]] = [
              {"cap": "fundamentals.snapshot", "needs_symbol": True,
               "optional": True,
               "reason": "material event -> check fundamentals"}]},
+    {"when_cap": "insider.activity",
+     "when": lambda out: (out.get("n_sell_side") or 0) >= 2
+     and (out.get("n_events") or 0) >= 3,
+     "add": [{"cap": "events.recent", "needs_symbol": True,
+              "hours": 720,
+              "reason": "clustered insider selling -> wider event "
+                        "window"}]},
     {"when_cap": "ownership.latest",
      "when": lambda out: bool(
          (out.get("snapshot") or {}).get("qoq_delta", {})
@@ -338,6 +357,12 @@ def _summarize(cid: str, out: dict[str, Any]) -> str:
         return ("snapshot @ " + str((out.get("snapshot") or {})
                                     .get("period_end"))
                 if out.get("snapshot") else "no fundamentals")
+    if cid == "insider.activity":
+        return (f"{out.get('n_events', 0)} insider/pledge events "
+                f"({out.get('n_buy_side', 0)} buy-side, "
+                f"{out.get('n_sell_side', 0)} sell-side)")
+    if cid == "news.recent":
+        return f"{out.get('n', 0)} news items mention symbol"
     if cid == "intel.summary":
         return f"{out.get('n_events', 0)} intel events " \
                f"({out.get('n_verified', 0)} verified)"
