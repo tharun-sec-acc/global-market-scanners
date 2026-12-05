@@ -53,6 +53,8 @@ _PLANS: dict[str, list[dict[str, Any]]] = {
         {"cap": "fundamentals.snapshot", "needs_symbol": True},
         {"cap": "intel.summary", "hours": 48},
         {"cap": "market.regime"},
+        {"cap": "verdict.assess", "needs_symbol": True,
+         "optional": True},
     ],
     "market": [
         {"cap": "market.regime"},
@@ -74,6 +76,8 @@ _PLANS: dict[str, list[dict[str, Any]]] = {
         {"cap": "events.measured", "needs_symbol": True,
          "optional": True},
         {"cap": "ownership.latest", "needs_symbol": True},
+        {"cap": "verdict.assess", "needs_symbol": True,
+         "optional": True},
         {"cap": "intel.summary", "hours": 48},
     ],
     "institutional": [
@@ -95,6 +99,8 @@ _PLANS: dict[str, list[dict[str, Any]]] = {
         {"cap": "ownership.latest", "needs_symbol": True,
          "optional": True},
         {"cap": "fundamentals.snapshot", "needs_symbol": True,
+         "optional": True},
+        {"cap": "verdict.assess", "needs_symbol": True,
          "optional": True},
         {"cap": "intel.summary", "hours": 48},
     ],
@@ -380,6 +386,10 @@ def _summarize(cid: str, out: dict[str, Any]) -> str:
     if cid == "market.regime":
         regs = out.get("regimes") or []
         return f"latest regime {regs[0]['regime']}" if regs else "none"
+    if cid == "verdict.assess":
+        return (f"{out.get('symbol')} -> {out.get('verdict')} "
+                f"(conf {out.get('confidence')})"
+                if out.get("verdict") else "no verdict")
     return ""
 
 

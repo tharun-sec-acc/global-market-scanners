@@ -39,7 +39,12 @@ source adapters (connectors/*)
 | `intelligence/event_stats.py` | per-EventType market-adjusted post-event returns → `EventTypeStats` (usable-flagged, min-n gated) |
 | `intelligence/entities.py` | symbol/name → `Security` resolution (`resolve_symbol`, `resolve_name`) |
 | `intelligence/briefing_intel.py` | event grouping for the "what changed" section |
-| `orchestrator/capabilities.py` | executable `Capability` registry (entity/events/ownership/insider/news/prices/fundamentals/regime/events.measured) |
+| `intelligence/tenders.py` | World Bank procurement awards → `GovernmentContract` + `GOVERNMENT_TENDER` events |
+| `intelligence/deal_parties.py` | bulk/block deal client names → `client_class` + security/person links in event evidence |
+| `connectors/shareholding_detail.py` | screener.in SHP → FII/DII/govt/public % + shareholder count enrichment |
+| `research/verdict.py` | **collective verdict engine** — 7 independent evidence domains → STRONG_BUY_CANDIDATE…NO_RECOMMENDATION with vetoes, conflict detection, abstention; persisted to `InvestmentVerdict` |
+| `research/ablation.py` | P2e — does attached `event_context` correlate with better resolved outcomes (evidence-only gate) |
+| `orchestrator/capabilities.py` | executable `Capability` registry (entity/events/ownership/insider/news/prices/fundamentals/regime/events.measured/verdict.assess) |
 | `orchestrator/orchestrator.py` | rule-based planner, `InvestigationBudget`, adaptive follow-ups, persisted task DAG |
 | `workers/ownership.py` | daily: deals + FII/DII + rotating shareholding + insider XBRL + pledges |
 | `workers/ir.py` | IR/newsroom crawl on schedule |
@@ -62,6 +67,13 @@ source adapters (connectors/*)
   awaits ablation evidence.
 - `corporates-pit` (legacy JSON endpoint) is frozen by NSE; the live
   path is `corporates-pit-gg` filing list → per-filing XBRL facts.
+- Verdicts (`research/verdict.py`) are research classifications, not
+  trading instructions. Domains are the independence unit — all ML
+  members collapse into one `quantitative` domain so correlated models
+  cannot manufacture consensus. Vetoes (pledge ≥50% of promoter,
+  severe governance flags, compounding risk) fire before consensus;
+  cross-domain conflicts cap at HOLD_WATCH; fewer than 2 evidence
+  domains yields INSUFFICIENT_EVIDENCE.
 
 ## Reporting-delay preservation
 

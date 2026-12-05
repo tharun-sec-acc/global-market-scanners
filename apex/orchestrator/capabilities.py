@@ -387,6 +387,36 @@ def _events_measured(inputs: dict) -> CapabilityResult:
             "descriptive only"])
 
 
+def _verdict(inputs: dict) -> CapabilityResult:
+    from apex.research.verdict import assess_security
+    cid = "verdict.assess"
+    sym = (inputs.get("symbol") or "").upper().split(".")[0]
+    mkt = (inputs.get("market") or "IN").upper()
+    if not sym:
+        return CapabilityResult(cid, False, error="symbol required")
+    horizon = inputs.get("horizon") or "swing"
+    out = assess_security(sym, mkt, horizon=horizon, persist=False)
+    return CapabilityResult(
+        cid, True,
+        output={"symbol": out["symbol"], "verdict": out["verdict"],
+                "confidence": out["confidence"],
+                "horizon": out["horizon_label"],
+                "domain_directions": {k: v["direction"] for k, v in
+                                      out["domain_assessments"].items()},
+                "conflicts": out["conflicts"],
+                "reasons": out["reasons"][:8],
+                "missing_info": out["missing_info"][:8]},
+        evidence=[{"kind": "investment_verdict",
+                   "verdict": out["verdict"],
+                   "confidence": out["confidence"]}],
+        limitations=[
+            "research classification, not a trading instruction",
+            "verdict depends on which evidence domains have data — "
+            "check missing_info before citing",
+            "INSUFFICIENT_EVIDENCE/NO_RECOMMENDATION are valid "
+            "outputs, not failures"])
+
+
 def _regime(inputs: dict) -> CapabilityResult:
     from sqlalchemy import select
     from apex.db import SessionLocal
@@ -438,6 +468,10 @@ def _seed_registry() -> None:
                    fn=_fundamentals),
         Capability("market.regime", "Market regime", "quant",
                    "latest regime estimates", fn=_regime),
+        Capability("verdict.assess", "Collective investment verdict",
+                   "synthesis",
+                   "multi-domain evidence -> research verdict "
+                   "(STRONG_BUY…NO_RECOMMENDATION)", fn=_verdict),
     ):
         register_capability(cap)
 

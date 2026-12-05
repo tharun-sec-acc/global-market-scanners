@@ -239,6 +239,13 @@ Useful endpoints (all GET unless noted):
 .\.venv\Scripts\python.exe -m apex event-stats -m US
 .\.venv\Scripts\python.exe -m apex ablation -m IN --horizon 20d
 
+# COLLECTIVE VERDICT — multi-domain research classification per security
+.\.venv\Scripts\python.exe -m apex verdict RELIANCE -m IN --horizon swing
+.\.venv\Scripts\python.exe -m apex verdict RELIANCE -m IN --latest
+.\.venv\Scripts\python.exe -m apex verdict --summary -m IN
+# API: GET /api/intelligence/verdict/{symbol}?assess=true
+#      POST /api/intelligence/verdict/assess {"symbol","market","horizon"}
+
 # P1 data breadth — govt tenders, ownership detail, deal-party classes
 .\.venv\Scripts\python.exe -m apex worker govt_tenders --once
 .\.venv\Scripts\python.exe -m apex worker ownership_in --once

@@ -326,6 +326,41 @@ def intelligence_event_stats_recompute(payload: dict | None = None) -> dict:
     return out
 
 
+# --- Collective investment verdicts ---------------------------------------
+
+
+@app.get("/api/intelligence/verdicts")
+def verdicts_summary(market: str = "IN", days: int = 7) -> dict:
+    """Recent verdict distribution across assessed securities."""
+    from apex.research.verdict import verdict_summary
+    return verdict_summary(market, days=days)
+
+
+@app.get("/api/intelligence/verdict/{symbol}")
+def verdict_get(symbol: str, market: str = "IN",
+                horizon: str = "swing",
+                assess: bool = False) -> dict:
+    """Latest persisted verdict; ``?assess=true`` re-assesses now."""
+    from apex.research.verdict import assess_security, latest_verdict
+    if assess:
+        return assess_security(symbol, market, horizon=horizon,
+                               persist=True)
+    out = latest_verdict(symbol, market, horizon=horizon)
+    if out is None:
+        return {"error": "no verdict", "symbol": symbol,
+                "hint": "POST /api/intelligence/verdict/assess"}
+    return out
+
+
+@app.post("/api/intelligence/verdict/assess")
+def verdict_assess(payload: dict) -> dict:
+    """Run the collective verdict engine for one security."""
+    from apex.research.verdict import assess_security
+    return assess_security(
+        payload.get("symbol", ""), payload.get("market", "IN"),
+        horizon=payload.get("horizon", "swing"), persist=True)
+
+
 # --- IR / newsroom sources -------------------------------------------------
 
 

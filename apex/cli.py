@@ -2132,6 +2132,58 @@ def ablation_cmd(market: str, horizon: str, limit: int) -> None:
                           indent=2, default=str))
 
 
+@cli.command("verdict")
+@click.argument("symbol", required=False)
+@click.option("-m", "--market", default="IN")
+@click.option("--horizon", default="swing",
+              type=click.Choice(["swing", "medium", "long"]))
+@click.option("--latest", is_flag=True,
+              help="show latest persisted verdict instead of re-assessing")
+@click.option("--summary", is_flag=True,
+              help="verdict distribution across recent assessments")
+def verdict_cmd(symbol: str, market: str, horizon: str,
+                latest: bool, summary: bool) -> None:
+    """Collective investment verdict — multi-domain evidence synthesis.
+
+    Research classification only (STRONG_BUY_CANDIDATE … NO_RECOMMENDATION),
+    never a trading instruction. --summary ignores SYMBOL."""
+    import json
+
+    from apex.research import verdict as vmod
+
+    if summary or not symbol:
+        if not summary:
+            click.echo("usage: apex verdict SYMBOL [-m IN] "
+                       "[--horizon swing|medium|long] | "
+                       "apex verdict --summary")
+            return
+        click.echo(json.dumps(vmod.verdict_summary(market),
+                              indent=2, default=str))
+        return
+    if latest:
+        out = vmod.latest_verdict(symbol, market, horizon=horizon)
+        if out is None:
+            click.echo(f"no persisted verdict for {symbol} "
+                       f"({horizon}) — run without --latest to assess")
+            return
+    else:
+        out = vmod.assess_security(symbol, market, horizon=horizon,
+                                   persist=True)
+    # compact console view; full JSON via --json not needed, print all
+    click.echo(f"{out['symbol']} [{out['market']}] "
+               f"{out['horizon_label']} -> {out['verdict']} "
+               f"(conf {out['confidence']:.2f})")
+    for name, d in (out.get("domain_assessments") or {}).items():
+        click.echo(f"  {name:14s} {d['direction']:9s} "
+                   f"conf={d['confidence']:.2f} score={d.get('score')}")
+    for c in out.get("conflicts") or []:
+        click.echo(f"  CONFLICT {c['pair']}: {c['detail']}")
+    for r in out.get("reasons") or []:
+        click.echo(f"  - {r}")
+    if out.get("missing_info"):
+        click.echo(f"  missing: {', '.join(out['missing_info'][:6])}")
+
+
 @cli.command("api")
 @click.option("--host", default="127.0.0.1")
 @click.option("--port", type=int, default=8700)

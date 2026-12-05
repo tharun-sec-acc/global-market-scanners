@@ -1088,6 +1088,50 @@ class PortfolioSimulation(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
 
 
+class InvestmentVerdict(Base):
+    """Collective investment verdict — one row per
+    (as_of_date, market, symbol, horizon_label). Append-only: verdicts
+    are research classifications, never trading instructions, and are
+    frozen so later evidence cannot rewrite history.
+
+    ``domain_assessments`` holds the per-domain findings
+    (fundamental/valuation/technical/quantitative/events/ownership/
+    risk) that produced the verdict; ``conflicts`` records detected
+    cross-domain contradictions; ``missing_info`` lists absent
+    evidence. Verdict ∈ STRONG_BUY_CANDIDATE | BUY_CANDIDATE |
+    HOLD_WATCH | AVOID | HIGH_RISK | INSUFFICIENT_EVIDENCE |
+    NO_RECOMMENDATION.
+    """
+
+    __tablename__ = "investment_verdicts"
+    __table_args__ = (
+        UniqueConstraint("as_of_date", "market", "symbol",
+                         "horizon_label", name="uq_verdict_key"),
+        Index("ix_verdict", "market", "as_of_date", "verdict"),
+    )
+
+    verdict_id: Mapped[str] = mapped_column(String(40), primary_key=True,
+                                            default=_uuid)
+    as_of_date: Mapped[date] = mapped_column(Date, nullable=False)
+    market: Mapped[str] = mapped_column(String(10), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(40), nullable=False)
+    security_id: Mapped[str | None] = mapped_column(
+        ForeignKey("securities.security_id"))
+    horizon_label: Mapped[str] = mapped_column(String(20), default="swing")
+    decision_horizon: Mapped[str] = mapped_column(String(20),
+                                                  default="20d")
+    verdict: Mapped[str] = mapped_column(String(30), nullable=False)
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    domain_assessments: Mapped[dict] = mapped_column(JSON, default=dict)
+    conflicts: Mapped[list] = mapped_column(JSON, default=list)
+    missing_info: Mapped[list] = mapped_column(JSON, default=list)
+    reasons: Mapped[list] = mapped_column(JSON, default=list)
+    invalidation: Mapped[dict] = mapped_column(JSON, default=dict)
+    model_version: Mapped[str] = mapped_column(String(40),
+                                                default="verdict_v1")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+
 class OwnershipSnapshot(Base):
     """Quarterly shareholding-pattern observation (PIT).
 
