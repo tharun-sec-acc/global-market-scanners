@@ -60,6 +60,12 @@ class OwnershipWorker(Worker):
                         else:
                             ok += 1
                             ow.ownership_change_events(base, market="IN")
+                            # FII/DII detail via screener.in — only when
+                            # the latest snapshot still lacks it (one
+                            # page fetch covers the whole history).
+                            if ow.needs_shp_detail(base, market="IN"):
+                                ow.record_shareholding_detail(
+                                    base, market="IN")
                     except Exception:  # noqa: BLE001
                         err += 1
                 nxt = (cursor + len(batch)) % max(len(syms), 1)

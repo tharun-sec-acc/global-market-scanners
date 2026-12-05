@@ -17,7 +17,7 @@ from sqlalchemy import or_, select
 
 from apex.db import SessionLocal
 from apex.logging import get_logger
-from apex.models import Issuer, Security, SecurityAlias
+from apex.models import Issuer, ListingStatus, Security, SecurityAlias
 
 log = get_logger("apex.intelligence.entities")
 
@@ -94,16 +94,19 @@ def resolve_name(name: str, country: str | None = None) -> Match | None:
             sec = s.execute(
                 select(Security)
                 .where(Security.issuer_id == iss.issuer_id)
-                .where(Security.status == "active")
+                .where(Security.status == ListingStatus.ACTIVE)
                 .limit(1)
             ).scalar_one_or_none()
             if sec:
                 return _match_row(sec, 0.85, "issuer_name")
-        # Security name ilike
+        # Security name ilike — also try the space-stripped form since
+        # issuer/security names are stored symbol-style ("TATAMOTORS")
+        compact = name.strip().replace(" ", "")
         sec = s.execute(
             select(Security)
-            .where(Security.name.ilike(f"%{name.strip()}%"))
-            .where(Security.status == "active")
+            .where((Security.name.ilike(f"%{name.strip()}%"))
+                   | (Security.name.ilike(f"%{compact}%")))
+            .where(Security.status == ListingStatus.ACTIVE)
             .limit(1)
         ).scalar_one_or_none()
         if sec:

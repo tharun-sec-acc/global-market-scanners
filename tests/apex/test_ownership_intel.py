@@ -1,4 +1,4 @@
-"""Ownership/dealing intelligence — snapshots, deal events, dedupe,
+﻿"""Ownership/dealing intelligence — snapshots, deal events, dedupe,
 briefing 'what changed' section, intelligence API."""
 from __future__ import annotations
 
@@ -137,3 +137,76 @@ def test_intelligence_api_endpoints():
                  "/api/intelligence/source-health"):
         r = c.get(path)
         assert r.status_code == 200, (path, r.status_code, r.text[:200])
+
+
+SHP_HTML = """
+<html><body>
+<div id="quarterly-shp">
+<table><thead><tr>
+<th></th><th data-date-key="2026-03-31">Mar 2026</th>
+<th data-date-key="2026-06-30">Jun 2026</th>
+<th data-date-key="2026-09-30">Sep 2026</th>
+</tr></thead><tbody>
+<tr><td class="text">Promoters&nbsp;<span class="blue-icon">+</span></td>
+<td>50.00%</td><td>50.48%</td><td>50.44%</td></tr>
+<tr><td class="text">FIIs&nbsp;<span class="blue-icon">+</span></td>
+<td>18.67%</td><td>17.19%</td><td>16.67%</td></tr>
+<tr><td class="text">DIIs&nbsp;<span class="blue-icon">+</span></td>
+<td>20.46%</td><td>21.10%</td><td>21.62%</td></tr>
+<tr><td class="text">Government&nbsp;<span class="blue-icon">+</span></td>
+<td>0.17%</td><td>0.17%</td><td>0.17%</td></tr>
+<tr><td class="text">Public&nbsp;<span class="blue-icon">+</span></td>
+<td>10.70%</td><td>11.05%</td><td>11.08%</td></tr>
+<tr><td class="text">No. of Shareholders</td>
+<td>44,21,289</td><td>46,51,863</td><td>50,72,457</td></tr>
+</tbody></table>
+</div>
+<div id="yearly-shp"><table><tr><td>ignore me</td></tr></table></div>
+</body></html>
+"""
+
+
+def test_parse_quarterly_shp():
+    from apex.connectors.shareholding_detail import parse_quarterly_shp
+    rows = parse_quarterly_shp(SHP_HTML)
+    assert len(rows) == 3
+    last = rows[-1]
+    assert last["pattern_date"] == "2026-09-30"
+    assert last["promoter"] == 50.44
+    assert last["fii"] == 16.67 and last["dii"] == 21.62
+    assert last["government"] == 0.17 and last["public"] == 11.08
+    assert last["n_shareholders"] == 5072457
+    assert parse_quarterly_shp("<html>no table</html>") == []
+
+
+def test_record_shareholding_detail_creates_and_patches(monkeypatch):
+    from apex.connectors import shareholding_detail as shd
+    from apex.connectors.shareholding_detail import parse_quarterly_shp
+    from apex.connectors import india_filings as conn
+    from apex.db import SessionLocal
+
+    monkeypatch.setattr(shd, "screener_shareholding",
+                        lambda sym: ProviderResult(
+                            ok=True, source="screener.in.shp",
+                            data=parse_quarterly_shp(SHP_HTML),
+                            retrieved_at=None))
+    monkeypatch.setattr(conn, "shareholding_pattern",
+                        lambda sym: _shp_result(SHP_ROWS))
+    ow.record_shareholding("TST2", market="IN")
+    assert ow.needs_shp_detail("TST2", market="IN") is True
+    r = ow.record_shareholding_detail("TST2", market="IN")
+    assert "error" not in r
+    assert ow.needs_shp_detail("TST2", market="IN") is False
+    with SessionLocal() as s:
+        snaps = s.query(OwnershipSnapshot).filter_by(
+            symbol="TST2").all()
+    by_date = {str(x.pattern_date): x for x in snaps}
+    # Jun+Sep rows patched (created by NSE path without fii/dii);
+    # public_pct keeps the NSE broad-public value — screener's retail
+    # 'Public' must never overwrite it.
+    assert by_date["2026-06-30"].fii_pct == 17.19
+    assert by_date["2026-09-30"].public_pct == 41.5
+    assert by_date["2026-09-30"].dii_pct == 21.62
+    # Mar row created fresh by the detail path only; public_pct NULL
+    assert by_date["2026-03-31"].public_pct is None
+    assert by_date["2026-03-31"].fii_pct == 18.67

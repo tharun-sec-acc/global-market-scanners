@@ -237,6 +237,11 @@ Useful endpoints (all GET unless noted):
 .\.venv\Scripts\python.exe -m apex evidence investigation <id>   # task trail
 .\.venv\Scripts\python.exe -m apex event-stats -m IN --recompute
 .\.venv\Scripts\python.exe -m apex event-stats -m US
+.\.venv\Scripts\python.exe -m apex ablation -m IN --horizon 20d
+
+# P1 data breadth — govt tenders, ownership detail, deal-party classes
+.\.venv\Scripts\python.exe -m apex worker govt_tenders --once
+.\.venv\Scripts\python.exe -m apex worker ownership_in --once
 
 # IR/newsroom source registry (per-company feeds → news_items)
 .\.venv\Scripts\python.exe -m apex ir list

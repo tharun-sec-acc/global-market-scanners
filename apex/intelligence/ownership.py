@@ -78,6 +78,89 @@ def record_shareholding(symbol: str, *, market: str = "IN"
     return {"symbol": symbol, "snapshots": n_new, "skipped": n_skip}
 
 
+def record_shareholding_detail(symbol: str, *, market: str = "IN"
+                               ) -> dict[str, Any]:
+    """Enrich OwnershipSnapshot rows with the FII/DII/Govt/Public split.
+
+    NSE's JSON APIs only publish promoter/public/trust; the statutory
+    quarterly pattern's institutional breakdown comes via the
+    screener.in aggregation (see connectors/shareholding_detail.py).
+    Existing rows are PATCHED only where a field is still NULL —
+    reported values are never overwritten, and one page fetch covers
+    the full quarterly history.
+    """
+    from apex.connectors import shareholding_detail as shd
+
+    res = shd.screener_shareholding(symbol)
+    if not res.ok:
+        return {"symbol": symbol, "error": res.error}
+    init_db()
+    n_new = n_patch = 0
+    with SessionLocal() as s:
+        for row in res.data or []:
+            qd = _parse_quarter_end(str(row.get("pattern_date", "")))
+            if qd is None:
+                continue
+            snap = s.execute(select(OwnershipSnapshot).where(
+                OwnershipSnapshot.market == market.upper(),
+                OwnershipSnapshot.symbol == symbol.upper(),
+                OwnershipSnapshot.pattern_date == qd)
+            ).scalar_one_or_none()
+            # others_pct = residual of the five screener categories
+            # (bodies corporate, trusts, etc.) — derived, documented.
+            # NOTE: screener's "Public" is RETAIL public only (FIIs/
+            # DIIs/Govt are separate rows) — it must NOT overwrite
+            # public_pct, which on the NSE path means broad non-promoter
+            # holding. It stays in raw only.
+            parts = [row.get(k) for k in
+                     ("promoter", "fii", "dii", "government", "public")]
+            others = None
+            if all(p is not None for p in parts):
+                resid = round(100.0 - sum(parts), 2)
+                others = resid if resid >= 0 else None
+            fields = {"fii_pct": row.get("fii"),
+                      "dii_pct": row.get("dii"),
+                      "others_pct": others}
+            if snap is None:
+                s.add(OwnershipSnapshot(
+                    market=market.upper(), symbol=symbol.upper(),
+                    pattern_date=qd,
+                    promoter_pct=row.get("promoter"),
+                    fii_pct=row.get("fii"), dii_pct=row.get("dii"),
+                    others_pct=others,
+                    source=res.source, raw=row.get("raw") or {}))
+                n_new += 1
+                continue
+            changed = False
+            for col, val in fields.items():
+                if val is not None and getattr(snap, col) is None:
+                    setattr(snap, col, val)
+                    changed = True
+            if changed:
+                merged = dict(snap.raw or {})
+                merged.update({"shp_detail": row.get("raw") or {},
+                               "n_shareholders":
+                                   row.get("n_shareholders")})
+                snap.raw = merged
+                snap.source = f"{snap.source}|{res.source}"
+                n_patch += 1
+        s.commit()
+    return {"symbol": symbol, "snapshots": n_new, "patched": n_patch}
+
+
+def needs_shp_detail(symbol: str, *, market: str = "IN") -> bool:
+    """True when the latest snapshot lacks the institutional split —
+    i.e. the screener.in detail fetch hasn't run (or a new quarter
+    landed) for this symbol."""
+    with SessionLocal() as s:
+        row = s.execute(select(OwnershipSnapshot).where(
+            OwnershipSnapshot.market == market.upper(),
+            OwnershipSnapshot.symbol == symbol.upper())
+            .order_by(OwnershipSnapshot.pattern_date.desc())
+            .limit(1)).scalar_one_or_none()
+    return row is not None and row.fii_pct is None
+
+
 def latest_ownership(symbol: str, *, market: str = "IN"
                      ) -> dict[str, Any] | None:
     """Latest snapshot + QoQ deltas for briefing/research use."""
@@ -182,6 +265,8 @@ def ingest_deals(*, market: str = "IN") -> dict[str, int]:
                         f"({value_cr:.1f} Cr) — {client}")
             et = (EventType.BULK_DEAL if kind == "bulk"
                   else EventType.BLOCK_DEAL)
+            from apex.intelligence.deal_parties import classify_client
+            party = classify_client(client, symbol=sym, market=market)
             created = _emit_event(
                 event_type=et, symbol=sym, headline=headline[:590],
                 event_date=ev_date, published_at=ev_date,
@@ -191,6 +276,10 @@ def ingest_deals(*, market: str = "IN") -> dict[str, int]:
                           "client": client, "quantity": qty,
                           "price": price, "value_cr": round(value_cr, 2),
                           "trade_date": deal_date,
+                          "client_class": party.get("client_class"),
+                          "client_canonical": party.get("canonical"),
+                          "client_symbol": party.get("client_symbol"),
+                          "person_id": party.get("person_id"),
                           "note": "exchange-disclosed deal; side is "
                                   "the disclosed aggressor, not a "
                                   "conviction signal"},

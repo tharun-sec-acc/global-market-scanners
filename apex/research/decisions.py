@@ -728,6 +728,58 @@ def _group_boards(rows: list[dict], decided: list[dict],
 
 # ------------------------------------------------------------- resolution
 
+def _resolve_rows(preds: list[dict], country: str, horizon_days: int,
+                  *, bdf=None) -> list[dict]:
+    """Realized-return resolution for prediction dicts — shared by
+    ``resolve_directions`` and the event-context ablation so both use
+    identical entry/exit math."""
+    from apex.analysis import prices as price_store
+
+    if bdf is None:
+        bench = "^NSEI" if country == "IN" else "SPY"
+        bdf = price_store.load(country, bench)
+        if bdf.empty:
+            bdf = price_store.fetch_yf(bench, period="5y")
+    bsub = bdf.copy()
+    bsub["date"] = pd.to_datetime(bsub["date"]).dt.tz_localize(None)
+    bsub = bsub.sort_values("date")
+
+    results = []
+    cutoff_early = pd.Timestamp.now() - pd.Timedelta(days=horizon_days * 2)
+    for p in preds:
+        as_of = pd.Timestamp(p["as_of"])
+        if as_of < cutoff_early:
+            continue  # too old — likely already resolved in earlier run
+        df = price_store.load(country, p["symbol"])
+        if df.empty:
+            continue
+        d = df.copy()
+        d["date"] = pd.to_datetime(d["date"]).dt.tz_localize(None)
+        d = d.sort_values("date")
+        future = d[d["date"] > as_of]
+        if len(future) < horizon_days:
+            continue  # horizon hasn't elapsed
+        entry = d[d["date"] <= as_of].iloc[-1]["close"] \
+            if (d["date"] <= as_of).any() else None
+        if entry is None or entry <= 0:
+            continue
+        exit_px = future.iloc[min(horizon_days, len(future)) - 1]["close"]
+        ret = float(exit_px / entry - 1)
+        # benchmark over same window
+        b_fut = bsub[bsub["date"] > as_of]
+        b_entry = bsub[bsub["date"] <= as_of].iloc[-1]["close"] \
+            if (bsub["date"] <= as_of).any() else None
+        b_ret = None
+        if b_entry and len(b_fut) >= horizon_days:
+            b_ret = float(b_fut.iloc[horizon_days - 1]["close"]
+                          / b_entry - 1)
+        results.append({**p, "realized_return": ret,
+                        "benchmark_return": b_ret,
+                        "excess_return": (ret - b_ret)
+                        if b_ret is not None else None})
+    return results
+
+
 def resolve_directions(
     market: str,
     *,
@@ -766,6 +818,7 @@ def resolve_directions(
             "symbol": r.symbol, "direction": r.direction,
             "p_up": r.p_up, "expected_return": r.expected_return,
             "as_of": r.as_of_date, "regime": r.regime or "",
+            "event_context": (r.evidence or {}).get("event_context"),
         } for r in rows]
 
     if not preds:
@@ -794,42 +847,7 @@ def resolve_directions(
     for p in preds:
         p["sector"] = sector_of.get(p["symbol"], "unknown")
 
-    results = []
-    cutoff_early = pd.Timestamp.now() - pd.Timedelta(days=horizon_days * 2)
-    for p in preds:
-        as_of = pd.Timestamp(p["as_of"])
-        if as_of < cutoff_early:
-            continue  # too old — likely already resolved in earlier run
-        df = price_store.load(country, p["symbol"])
-        if df.empty:
-            continue
-        d = df.copy()
-        d["date"] = pd.to_datetime(d["date"]).dt.tz_localize(None)
-        d = d.sort_values("date")
-        future = d[d["date"] > as_of]
-        if len(future) < horizon_days:
-            continue  # horizon hasn't elapsed
-        entry = d[d["date"] <= as_of].iloc[-1]["close"] \
-            if (d["date"] <= as_of).any() else None
-        if entry is None or entry <= 0:
-            continue
-        exit_px = future.iloc[min(horizon_days, len(future)) - 1]["close"]
-        ret = float(exit_px / entry - 1)
-        # benchmark over same window
-        bsub = bdf.copy()
-        bsub["date"] = pd.to_datetime(bsub["date"]).dt.tz_localize(None)
-        bsub = bsub.sort_values("date")
-        b_fut = bsub[bsub["date"] > as_of]
-        b_entry = bsub[bsub["date"] <= as_of].iloc[-1]["close"] \
-            if (bsub["date"] <= as_of).any() else None
-        b_ret = None
-        if b_entry and len(b_fut) >= horizon_days:
-            b_ret = float(b_fut.iloc[horizon_days - 1]["close"]
-                          / b_entry - 1)
-        results.append({**p, "realized_return": ret,
-                        "benchmark_return": b_ret,
-                        "excess_return": (ret - b_ret)
-                        if b_ret is not None else None})
+    results = _resolve_rows(preds, country, horizon_days, bdf=bdf)
 
     metrics = _eval_metrics(results)
     as_of_dates = sorted({str(r["as_of"])[:10] for r in results})

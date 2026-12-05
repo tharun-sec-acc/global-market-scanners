@@ -2114,6 +2114,24 @@ def ir_toggle_cmd(source_id: str, disable: bool) -> None:
         sys.exit(2)
 
 
+@cli.command("ablation")
+@click.option("-m", "--market", default="IN")
+@click.option("--horizon", default="20d")
+@click.option("--limit", type=int, default=5000)
+def ablation_cmd(market: str, horizon: str, limit: int) -> None:
+    """P2e: does event_context correlate with better resolved outcomes?
+
+    Segments direction_predictions by attached event context and
+    reports an explicit gate-readiness verdict — evidence only."""
+    import json
+
+    from apex.research.ablation import run_event_ablation
+
+    click.echo(json.dumps(run_event_ablation(market, horizon=horizon,
+                                             limit=limit),
+                          indent=2, default=str))
+
+
 @cli.command("api")
 @click.option("--host", default="127.0.0.1")
 @click.option("--port", type=int, default=8700)

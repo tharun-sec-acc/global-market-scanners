@@ -1,4 +1,4 @@
-"""Worker registry — the 21 APEX workers.
+"""Worker registry — the APEX workers.
 
 ``python -m apex worker <name> --once`` runs any of these standalone.
 ``python -m apex run`` starts the scheduler with all enabled workers.
@@ -36,6 +36,7 @@ from apex.workers.ollama_worker import OllamaWorker
 from apex.workers.ownership import OwnershipWorker
 from apex.workers.predictions import PredictionWorker
 from apex.workers.signals import SignalSynthesisWorker
+from apex.workers.tenders import TendersWorker
 from apex.workers.universe import UniverseWorker
 
 WORKERS: dict[str, type[Worker]] = {
@@ -51,6 +52,7 @@ WORKERS: dict[str, type[Worker]] = {
     "gdelt_news": GDELTWorker,
     "ir_pages": IrWorker,
     "ownership_in": OwnershipWorker,
+    "govt_tenders": TendersWorker,
     # 7-8. Browser & documents
     "browser_collection": BrowserWorker,
     "company_documents": DocumentWorker,

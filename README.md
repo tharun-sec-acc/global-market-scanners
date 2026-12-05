@@ -54,7 +54,7 @@ across 19 markets, and a Cassandra/Kafka/Flink data backbone.
 | **Utilities** | `market_holidays.py`, `market_data_cache.py`, `stock_utils.py`, `marketdata.py` | Trading calendars, caching, shared reusable blocks |
 | **Write surface (CRUD)** | `watchlist_store.py` (+ `serve.py` REST) | Versioned CRUD for watchlists — append-only, full history, soft-delete/restore/time-travel |
 | **Screener engine (US + India)** | `screener/` (vendored package) | Full screen/backtest CLI ported from the standalone `screener` project — see below |
-| **APEX intelligence engine** | `apex/` | Always-on India+US monitoring: security master, 21 workers, Ollama AI layer, prediction ledger, FastAPI dashboard — see below |
+| **APEX intelligence engine** | `apex/` | Always-on India+US monitoring: security master, 29 workers, Ollama AI layer, prediction ledger, FastAPI dashboard — see below |
 
 ---
 
@@ -198,7 +198,7 @@ decision support only.
 
 ```bash
 python -m apex init-db                 # create schema (SQLite at data/apex.db)
-python -m apex workers                 # list the 28 workers
+python -m apex workers                 # list the 29 workers
 python -m apex worker rss_collection --once
 python -m apex worker security_universe --once
 python -m apex worker filings_us --once
@@ -206,6 +206,7 @@ python -m apex api                     # FastAPI dashboard on :8000
 python -m apex investigate RELIANCE -k company   # orchestrated investigation
 python -m apex evidence symbol RELIANCE          # provenance trail
 python -m apex event-stats --recompute           # measured post-event returns
+python -m apex ablation -m IN                    # does event context correlate with outcomes?
 python -m apex ir add RELIANCE https://www.ril.com/investors/investor-relations
 python -m apex ir crawl                         # poll registered IR sources
 ```

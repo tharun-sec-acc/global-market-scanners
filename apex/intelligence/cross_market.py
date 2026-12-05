@@ -17,7 +17,8 @@ from sqlalchemy import select
 
 from apex.db import SessionLocal
 from apex.logging import get_logger
-from apex.models import Event, EventSecurity, Relationship, Security
+from apex.models import (Event, EventSecurity, ListingStatus,
+                         Relationship, Security)
 
 log = get_logger("apex.intelligence.cross_market")
 
@@ -170,7 +171,8 @@ def affected_securities_for_event(event: Event) -> list[TransmissionHit]:
     with SessionLocal() as s:
         rels = s.execute(select(Relationship)).scalars().all()
         secs = s.execute(
-            select(Security).where(Security.status == "active")
+            select(Security).where(
+                Security.status == ListingStatus.ACTIVE)
         ).scalars().all()
 
         sector_of_sec = {

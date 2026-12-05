@@ -18,6 +18,7 @@ from apex.models import (
     FundamentalSnapshot,
     Hypothesis,
     Issuer,
+    ListingStatus,
     NewsItem,
     Prediction,
     RecommendationSnapshot,
@@ -79,7 +80,8 @@ def securities(
     limit: int = Query(50, le=500),
 ) -> list[dict]:
     with SessionLocal() as s:
-        query = select(Security).where(Security.status == "active")
+        query = select(Security).where(
+            Security.status == ListingStatus.ACTIVE)
         if country:
             query = query.where(Security.country == country.upper())
         if q:
@@ -871,7 +873,7 @@ def discovery_growth(
         q = (
             select(Security)
             .where(Security.country == country.upper())
-            .where(Security.status == "active")
+            .where(Security.status == ListingStatus.ACTIVE)
             .limit(limit * 4)
         )
         secs = s.execute(q).scalars().all()[: limit * 2]
