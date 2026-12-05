@@ -261,7 +261,20 @@ def list_registry(limit: int = 100) -> list[dict[str, Any]]:
             out.append(json.loads(ln))
         except json.JSONDecodeError:
             continue
-    return list(reversed(out))
+    out = list(reversed(out))
+    # the JSONL is an append-only eval log — the same model is often
+    # re-evaluated; the registry view should show each model once,
+    # keeping its most recent evaluation
+    seen: set[tuple] = set()
+    deduped = []
+    for rec in out:
+        key = (rec.get("model_name"), rec.get("kind"),
+               (rec.get("results") or {}).get("task"))
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(rec)
+    return deduped
 
 
 def available_estimators() -> dict[str, Any]:

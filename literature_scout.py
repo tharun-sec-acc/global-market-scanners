@@ -422,7 +422,7 @@ def main():
 
     report = render_report(ranked, summary, args.query, args.top)
     out = args.out or os.path.join(HERE, "LITERATURE_SCOUT.md")
-    open(out, "w").write(report)
+    open(out, "w", encoding="utf-8").write(report)
     json.dump(ranked[:args.top], open(os.path.splitext(out)[0] + ".json", "w"), indent=2)
     print(f"wrote {out} ({len(ranked)} papers; "
           f"{sum(1 for p in ranked if p['coverage']=='gap')} gaps)")

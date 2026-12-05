@@ -84,7 +84,7 @@ def test_build_attaches_existing_sources(wh, tmp_path):
     wh.build(con)
     joined = "\n".join(con.sql)
     assert "CREATE OR REPLACE VIEW companies AS SELECT * FROM read_parquet(" in joined
-    assert f"ATTACH IF NOT EXISTS '{tmp_path}/fundamentals_cache.db' AS fund_db (TYPE sqlite)" in joined
+    assert f"ATTACH IF NOT EXISTS '{tmp_path.as_posix()}/fundamentals_cache.db' AS fund_db (TYPE sqlite)" in joined
     assert "CREATE OR REPLACE VIEW fundamentals AS SELECT ticker, market," in joined
     assert "TRY_CAST(roe AS DOUBLE) roe" in joined and "FROM fund_db.fund" in joined
     assert "CREATE OR REPLACE VIEW dvm_global AS SELECT * FROM dvmg_db.dvm_global" in joined

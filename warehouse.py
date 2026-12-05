@@ -68,7 +68,7 @@ def build(con):
         path = os.path.join(HERE, fn)
         if not os.path.exists(path):
             print(f"  [skip] {fn} not present", file=sys.stderr); continue
-        con.execute(f"ATTACH IF NOT EXISTS '{path}' AS {alias} (TYPE sqlite)")
+        con.execute(f"ATTACH IF NOT EXISTS '{path.replace(os.sep, '/').replace(chr(39), '')}' AS {alias} (TYPE sqlite)")
         for view, table in views.items():
             try:
                 if view == "fundamentals":   # yfinance can store 'Infinity' as text -> coerce

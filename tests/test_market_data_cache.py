@@ -43,7 +43,9 @@ class FakeYF:
 
 @pytest.fixture
 def mc(monkeypatch, tmp_path):
+    # Path.home() honours HOME on POSIX but USERPROFILE on Windows — set both
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.delitem(sys.modules, "market_data_cache", raising=False)
     mod = importlib.import_module("market_data_cache")
     yf = FakeYF()

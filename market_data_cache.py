@@ -56,6 +56,7 @@
 #   forward/backward interpolation for missing values, outlier handling.
 
 import json
+import os
 import time
 import warnings
 from datetime import datetime, timedelta, date
@@ -599,7 +600,7 @@ class MarketCache:
         tmp = path.with_suffix(".tmp")
         try:
             df.to_parquet(tmp, compression="snappy", index=True)
-            tmp.rename(path)
+            os.replace(tmp, path)  # atomic overwrite on Windows too (rename() fails if dest exists)
         except Exception:
             if tmp.exists():
                 tmp.unlink()

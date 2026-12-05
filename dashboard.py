@@ -104,7 +104,7 @@ def main():
     args = ap.parse_args()
 
     html = render_html(_query_all(accum_top=args.accum_top, include_accum=not args.no_accum))
-    open(args.out, "w").write(html)
+    open(args.out, "w", encoding="utf-8").write(html)
     print(f"wrote {args.out} ({len(html)//1024} KB)")
     if args.open:
         import webbrowser

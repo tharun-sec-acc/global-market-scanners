@@ -99,7 +99,7 @@ def main():
            "US Price-Volume) flip to **not viable** once tax+brokerage are paid — only the higher-edge "
            "screens (RSI-oversold, Europe/India volume breakouts at the monthly horizon) survive net "
            "of cost. Per-signal edges this thin also assume no slippage beyond the spread proxy."]
-    open(os.path.join(HERE, "NET_OF_COST.md"), "w").write("\n".join(md))
+    open(os.path.join(HERE, "NET_OF_COST.md"), "w", encoding="utf-8").write("\n".join(md))
     print("wrote NET_OF_COST.md", file=sys.stderr)
 
 
