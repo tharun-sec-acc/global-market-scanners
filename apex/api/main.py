@@ -37,6 +37,17 @@ from apex.workers.health import health_report
 app = FastAPI(title="APEX", version="0.1.0")
 
 
+def _yf_ticker(symbol: str, country: str) -> str:
+    """Normalize to a yfinance symbol — strips a redundant .NS/.BO the
+    caller may already have appended, then adds the IN suffix."""
+    sym = symbol.strip().upper()
+    for suf in (".NS", ".BO"):
+        if sym.endswith(suf):
+            sym = sym[: -len(suf)]
+            break
+    return f"{sym}.NS" if country == "IN" else sym
+
+
 def _ser(sec: Security | None) -> dict[str, Any] | None:
     if sec is None:
         return None
@@ -1680,8 +1691,7 @@ def forensics(symbol: str, market: str = "US") -> dict:
     from apex.analysis import fundamentals as fund_mod
 
     country = "IN" if market.lower() in {"india", "in"} else "US"
-    sym = symbol.strip().upper()
-    yf_sym = f"{sym}.NS" if country == "IN" else sym
+    yf_sym = _yf_ticker(symbol, country)
     t = yf.Ticker(yf_sym)
     info = t.info or {}
     snap = fund_mod.extract_metrics(info) if info else {}
@@ -1704,10 +1714,9 @@ def pairs_diagnostics(
     from apex.analysis import pairs as pair_mod
 
     country = "IN" if market.lower() in {"india", "in"} else "US"
-    suffix = ".NS" if country == "IN" else ""
-    ca = yf.Ticker(symbol_a.strip().upper() + suffix).history(
+    ca = yf.Ticker(_yf_ticker(symbol_a, country)).history(
         period=period)["Close"]
-    cb = yf.Ticker(symbol_b.strip().upper() + suffix).history(
+    cb = yf.Ticker(_yf_ticker(symbol_b, country)).history(
         period=period)["Close"]
     if ca.empty or cb.empty:
         raise HTTPException(404, "no price data for one or both symbols")
@@ -1795,19 +1804,18 @@ def stress_test(
     from apex.analysis import stress as stress_mod
 
     country = "IN" if market.lower() in {"india", "in"} else "US"
-    suffix = ".NS" if country == "IN" else ""
     syms = [s.strip().upper() for s in symbols.split(",") if s.strip()]
     closes = {}
     for sym in syms:
-        df = yf.Ticker(sym + suffix).history(period=period)
+        df = yf.Ticker(_yf_ticker(sym, country)).history(period=period)
         if not df.empty:
             closes[sym] = df["Close"]
     if not closes:
         raise HTTPException(404, "no price data")
     px = pd.DataFrame(closes).sort_index()
     rets = px.pct_change()
-    weights = {s: 1.0 / len(closes) for s in closes.columns}
-    port = rets[list(closes.columns)].mul(
+    weights = {s: 1.0 / len(closes) for s in px.columns}
+    port = rets[list(px.columns)].mul(
         pd.Series(weights)).sum(axis=1).dropna().values
     return {
         "historical_stress": stress_mod.historical_stress(
@@ -1829,8 +1837,7 @@ def validate_returns(
     from apex.analysis import validation as val
 
     country = "IN" if market.lower() in {"india", "in"} else "US"
-    sym = symbol.strip().upper()
-    yf_sym = f"{sym}.NS" if country == "IN" else sym
+    yf_sym = _yf_ticker(symbol, country)
     df = yf.Ticker(yf_sym).history(period=period)
     if df.empty or len(df) < 60:
         raise HTTPException(404, "insufficient price history")
@@ -1971,9 +1978,13 @@ td,th{border-bottom:1px solid #2a2f3a;padding:.35rem .5rem;text-align:left}
 <h2>Company intelligence</h2>
 <div><input id="cqsym" placeholder="symbol e.g. RELIANCE" size="18">
  <button onclick="loadCompany()">Load</button>
+ <button onclick="loadVerdict()">Verdict</button>
+ <select id="verth"><option value="swing">swing</option><option value="medium">medium</option><option value="long">long</option></select>
  <span id="cqmsg" class="muted"></span></div>
 <div id="company"></div>
+<div id="verdict"></div>
 <h2>Event outcome stats</h2><div id="evstats"></div>
+<h2>Investment verdicts (7d)</h2><div id="verdictsum"></div>
 <h2>Investigations</h2>
 <div>
  <input id="invq" placeholder="symbol or question" size="24">
@@ -2035,9 +2046,42 @@ async function loadIntel(){
    '<table><tr><th>Symbol</th><th>Kind</th><th>URL</th><th>Enabled</th></tr>'+
    arr.slice(0,15).map(x=>`<tr><td>${esc(x.symbol)}</td><td>${esc(x.kind)}</td><td class="muted">${esc((x.url||'').slice(0,80))}</td><td>${x.enabled===false?'no':'yes'}</td></tr>`).join('')+'</table>';
  }catch(e){document.getElementById('irsrc').innerHTML='<span class="muted">unavailable</span>'}
+ try{
+  const vs=await j('/api/intelligence/verdicts?market=IN&days=7');
+  const dist=vs.distribution||{};
+  const colors={'STRONG_BUY_CANDIDATE':'#4ade80','BUY_CANDIDATE':'#a3e635','HOLD_WATCH':'#facc15','AVOID':'#fb923c','HIGH_RISK':'#f87171','INSUFFICIENT_EVIDENCE':'#8b93a7','NO_RECOMMENDATION':'#8b93a7'};
+  document.getElementById('verdictsum').innerHTML=
+   `<div class="card">${vs.n_verdicts} verdicts · 7d</div>`+
+   Object.entries(dist).map(([k,n])=>`<div class="card" style="border-color:${colors[k]||'#2a2f3a'}"><b style="color:${colors[k]||'#e6e6e6'}">${esc(k)}</b> ×${n}<div class="muted">${esc(((vs.symbols||{})[k]||[]).join(', '))}</div></div>`).join('')||'<span class="muted">none yet — run apex verdict SYMBOL</span>';
+ }catch(e){document.getElementById('verdictsum').innerHTML='<span class="muted">unavailable</span>'}
  await refreshInvTable();
 }
 loadIntel();
+async function loadVerdict(){
+ const sym=(document.getElementById('cqsym').value||'').trim().toUpperCase();
+ const el=document.getElementById('verdict');
+ const msg=document.getElementById('cqmsg');
+ if(!sym){msg.textContent='symbol required';return}
+ const hor=document.getElementById('verth').value;
+ msg.textContent='assessing…';
+ try{
+  const r=await fetch('/api/intelligence/verdict/assess',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({symbol:sym,market:'IN',horizon:hor})});
+  const d=await r.json();
+  if(!r.ok){msg.textContent='error: '+(d.detail||r.status);el.innerHTML='';return}
+  msg.textContent='';
+  const colors={'STRONG_BUY_CANDIDATE':'#4ade80','BUY_CANDIDATE':'#a3e635','HOLD_WATCH':'#facc15','AVOID':'#fb923c','HIGH_RISK':'#f87171','INSUFFICIENT_EVIDENCE':'#8b93a7','NO_RECOMMENDATION':'#8b93a7'};
+  const col=colors[d.verdict]||'#e6e6e6';
+  const doms=Object.entries(d.domain_assessments||{}).map(([k,v])=>
+   `<tr><td>${esc(k)}</td><td style="color:${v.direction==='positive'?'#4ade80':v.direction==='negative'?'#f87171':'#8b93a7'}">${esc(v.direction)}</td><td>${v.confidence}</td><td>${v.score??'—'}</td></tr>`).join('');
+  const confs=(d.conflicts||[]).map(c=>`<div class="muted">⚠ ${esc(c.pair)}: ${esc(c.detail)}</div>`).join('');
+  const miss=(d.missing_info||[]).length?`<div class="muted">missing: ${esc(d.missing_info.join(', '))}</div>`:'';
+  const reasons=(d.reasons||[]).map(x=>`<div class="muted">• ${esc(x)}</div>`).join('');
+  el.innerHTML=`<div class="card" style="border-color:${col};min-width:520px"><b style="color:${col};font-size:1.1rem">${esc(d.verdict)}</b> <span class="muted">${esc(d.symbol)} · ${d.horizon_label} · conf ${d.confidence}</span>
+   <table style="margin-top:.5rem"><tr><th>Domain</th><th>Dir</th><th>Conf</th><th>Score</th></tr>${doms}</table>
+   ${confs}${miss}${reasons}</div>`;
+ }catch(e){msg.textContent='request failed: '+e}
+}
 (async()=>{
  const h=await j('/api/overview');
  document.getElementById('health').innerHTML=
