@@ -24,7 +24,8 @@ source adapters (connectors/*)
      EventTypeStats, Investigation/InvestigationTask)
   -> consumers: briefing_intel, orchestrator capabilities,
      decide() event_context, /api/intelligence/*, /api/investigations,
-     AlertWorker, `apex evidence` CLI
+     AlertWorker, dashboard, `apex evidence` / `apex ir` /
+     `apex event-stats` CLI
 ```
 
 ## Key modules

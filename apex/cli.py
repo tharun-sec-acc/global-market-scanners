@@ -2052,6 +2052,68 @@ def event_stats_cmd(market: str, horizon: int, lookback: int,
     click.echo(json.dumps(out, indent=2, default=str))
 
 
+@cli.group("ir")
+def ir_group() -> None:
+    """Manage IR/newsroom source registry (per-company feeds/pages)."""
+
+
+@ir_group.command("list")
+@click.option("-m", "--market", default=None)
+@click.option("--all", "show_all", is_flag=True,
+              help="Include disabled sources")
+def ir_list_cmd(market: str | None, show_all: bool) -> None:
+    """List registered IR/newsroom sources."""
+    import json
+
+    from apex.intelligence.ir import list_sources
+
+    rows = list_sources(market=market, enabled_only=not show_all)
+    click.echo(json.dumps(rows, indent=2, default=str))
+
+
+@ir_group.command("add")
+@click.argument("symbol")
+@click.argument("url")
+@click.option("-m", "--market", default="IN")
+@click.option("--kind", default="html", type=click.Choice(["html", "rss"]))
+@click.option("--name", default="")
+def ir_add_cmd(symbol: str, url: str, market: str, kind: str,
+               name: str) -> None:
+    """Register a company IR page or RSS feed for crawling."""
+    import json
+
+    from apex.intelligence.ir import register_source
+
+    click.echo(json.dumps(
+        register_source(symbol, url, market=market, kind=kind,
+                        name=name), indent=2, default=str))
+
+
+@ir_group.command("crawl")
+@click.option("-m", "--market", default=None)
+def ir_crawl_cmd(market: str | None) -> None:
+    """Poll all enabled IR sources now (same as the ir_pages worker)."""
+    import json
+
+    from apex.intelligence.ir import crawl_sources
+
+    click.echo(json.dumps(crawl_sources(market=market),
+                          indent=2, default=str))
+
+
+@ir_group.command("toggle")
+@click.argument("source_id")
+@click.option("--off", "disable", is_flag=True, help="Disable instead")
+def ir_toggle_cmd(source_id: str, disable: bool) -> None:
+    """Enable or disable an IR source by source_id."""
+    from apex.intelligence.ir import set_enabled
+
+    ok = set_enabled(source_id, not disable)
+    click.echo("ok" if ok else "source not found")
+    if not ok:
+        sys.exit(2)
+
+
 @cli.command("api")
 @click.option("--host", default="127.0.0.1")
 @click.option("--port", type=int, default=8700)

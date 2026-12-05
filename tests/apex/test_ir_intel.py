@@ -113,3 +113,30 @@ def test_crawl_source_error_isolated(monkeypatch):
     rows = ir.list_sources()
     assert rows[0]["last_status"] == "error"
     assert "connection refused" in rows[0]["last_error"]
+
+
+def test_ir_cli_group():
+    """`apex ir` CLI mirrors the API registry surface."""
+    import json
+
+    from click.testing import CliRunner
+
+    from apex.cli import cli
+
+    runner = CliRunner()
+    r = runner.invoke(cli, ["ir", "add", "CLICO", "https://co.example.com/ir",
+                            "-m", "IN", "--name", "Cli Co"])
+    assert r.exit_code == 0, r.output
+    sid = json.loads(r.output)["source_id"]
+
+    r = runner.invoke(cli, ["ir", "list", "-m", "IN"])
+    assert r.exit_code == 0, r.output
+    assert any(row["symbol"] == "CLICO" for row in json.loads(r.output))
+
+    r = runner.invoke(cli, ["ir", "toggle", sid, "--off"])
+    assert r.exit_code == 0 and r.output.strip() == "ok"
+    r = runner.invoke(cli, ["ir", "list", "-m", "IN"])
+    assert not any(row["symbol"] == "CLICO"
+                   for row in json.loads(r.output))
+    r = runner.invoke(cli, ["ir", "toggle", sid])
+    assert r.exit_code == 0

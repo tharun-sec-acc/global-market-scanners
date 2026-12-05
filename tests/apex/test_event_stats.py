@@ -209,3 +209,36 @@ def test_cli_event_stats_and_investigate():
     inv = _json.loads(r2.output)
     assert inv["kind"] == "user" and "findings" in inv
     assert inv["entities"]["symbol"] is None
+
+
+def test_dashboard_and_api_surfaces():
+    """Dashboard HTML exposes intelligence sections; API endpoints 200."""
+    from fastapi.testclient import TestClient
+    from apex.api.main import app, _DASHBOARD_HTML
+
+    for marker in ("intel", "insider", "evstats", "invtable",
+                   "invdetail", "caps", "irsrc", "runInv", "viewInv",
+                   "refreshInvTable", "loadIntel"):
+        assert marker in _DASHBOARD_HTML
+
+    c = TestClient(app)
+    for path in ("/api/intelligence/summary?hours=48",
+                 "/api/intelligence/insider/summary?days=7&market=IN",
+                 "/api/intelligence/event-stats?market=IN",
+                 "/api/intelligence/ir-sources",
+                 "/api/capabilities",
+                 "/api/investigations?limit=5"):
+        r = c.get(path)
+        assert r.status_code == 200, (path, r.status_code, r.text[:200])
+    # dashboard route serves the HTML shell
+    r = c.get("/")
+    assert r.status_code == 200 and "APEX" in r.text
+    # investigation round-trip: unresolvable symbol → fast honest run
+    r2 = c.post("/api/investigations", json={
+        "query": "ZZZNOSUCH", "kind": "user", "market": "IN"})
+    assert r2.status_code == 200, r2.text[:300]
+    inv = r2.json()
+    assert inv["status"] in ("completed", "aborted", "failed")
+    iid = inv["investigation_id"]
+    r3 = c.get(f"/api/investigations/{iid}")
+    assert r3.status_code == 200 and r3.json()["investigation_id"] == iid

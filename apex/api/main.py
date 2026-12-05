@@ -1929,6 +1929,25 @@ td,th{border-bottom:1px solid #2a2f3a;padding:.35rem .5rem;text-align:left}
 <h2>Workers</h2><div id="workers"></div>
 <h2>Top opportunity scores</h2><div id="scores"></div>
 <h2>Recent events</h2><div id="events"></div>
+<h2>Intelligence — what changed (48h)</h2><div id="intel"></div>
+<h2>Insider & pledge activity</h2><div id="insider"></div>
+<h2>Company intelligence</h2>
+<div><input id="cqsym" placeholder="symbol e.g. RELIANCE" size="18">
+ <button onclick="loadCompany()">Load</button>
+ <span id="cqmsg" class="muted"></span></div>
+<div id="company"></div>
+<h2>Event outcome stats</h2><div id="evstats"></div>
+<h2>Investigations</h2>
+<div>
+ <input id="invq" placeholder="symbol or question" size="24">
+ <select id="invk"><option>user</option><option>company</option><option>market</option><option>event</option><option>anomaly</option><option>institutional</option></select>
+ <button onclick="runInv()">Run investigation</button>
+ <span id="invmsg" class="muted"></span>
+</div>
+<div id="invdetail"></div>
+<div id="invtable"></div>
+<h2>Capabilities</h2><div id="caps"></div>
+<h2>IR / newsroom sources</h2><div id="irsrc"></div>
 <h2>Regime</h2><div id="regime"></div>
 <h2>Predictions</h2><div id="preds"></div>
 <h2>Recent filings/documents</h2><div id="docs"></div>
@@ -1939,7 +1958,49 @@ td,th{border-bottom:1px solid #2a2f3a;padding:.35rem .5rem;text-align:left}
 <h2>Open alerts</h2><div id="alerts"></div>
 <script>
 async function j(u){const r=await fetch(u);return r.json()}
-function esc(s){return String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}
+function esc(s){return String(s??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+// --- intelligence layer (isolated: legacy fetch failures can't kill it) ---
+async function loadIntel(){
+ try{
+  const isum=await j('/api/intelligence/summary?hours=48');
+  const groups=isum.groups||{};
+  document.getElementById('intel').innerHTML=
+   `<div class="card">events ${isum.n_events} · verified ${isum.n_verified}/${isum.n_events}</div>`+
+   Object.entries(groups).map(([g,evs])=>`<div class="card"><b>${esc(g)}</b> ×${evs.length}<div class="muted">${evs.slice(0,3).map(e=>`• ${esc(e.headline).slice(0,100)} <i>(${esc(e.verification)})</i>`).join('<br>')}</div></div>`).join('')||'<span class="muted">none in window</span>';
+ }catch(e){document.getElementById('intel').innerHTML='<span class="muted">unavailable</span>'}
+ try{
+  const ins=await j('/api/intelligence/insider/summary?days=7&market=IN');
+  document.getElementById('insider').innerHTML=
+   `<div class="card">${ins.market} · ${ins.days}d: ${ins.n_events} events — ${ins.n_buy_side} buy-side / ${ins.n_sell_side} sell-side</div>`+
+   '<table><tr><th>Type</th><th>Headline</th><th>Mat</th></tr>'+
+   (ins.top||[]).map(e=>`<tr><td>${esc(e.type)}</td><td>${esc(e.headline).slice(0,110)}</td><td>${e.materiality}</td></tr>`).join('')+'</table>';
+ }catch(e){document.getElementById('insider').innerHTML='<span class="muted">unavailable</span>'}
+ try{
+  const es=await j('/api/intelligence/event-stats?market=IN');
+  document.getElementById('evstats').innerHTML=
+   `<div class="card">${es.n_types} types · ${es.n_usable} usable</div>`+
+   '<table><tr><th>Type</th><th>Events</th><th>Eval</th><th>Mean CAR(10d)</th><th>t</th><th>Hit%</th><th>Usable</th></tr>'+
+   (es.stats||[]).filter(r=>r.n_events>0).map(r=>`<tr><td>${esc(r.event_type)}</td><td>${r.n_events}</td><td>${r.n_evaluated}</td><td>${r.mean_car_post??'—'}</td><td>${r.t_stat??'—'}</td><td>${r.hit_rate??'—'}</td><td>${r.usable?'<b style="color:#4ade80">yes</b>':'<span class="muted">no</span>'}</td></tr>`).join('')+'</table>';
+ }catch(e){document.getElementById('evstats').innerHTML='<span class="muted">unavailable</span>'}
+ try{
+  const cp=await j('/api/capabilities');
+  const byCat={};
+  (cp.capabilities||[]).forEach(c=>{(byCat[c.category]=byCat[c.category]||[]).push(c)});
+  document.getElementById('caps').innerHTML=Object.entries(byCat).map(([cat,cs])=>
+   `<div class="card"><b>${esc(cat)}</b> ×${cs.length}<div class="muted">${cs.map(c=>esc(c.capability_id)).join(' · ')}</div></div>`).join('');
+ }catch(e){document.getElementById('caps').innerHTML='<span class="muted">unavailable</span>'}
+ try{
+  const ir=await j('/api/intelligence/ir-sources');
+  const arr=Array.isArray(ir)?ir:(ir.sources||[]);
+  const en=arr.filter(x=>x.enabled!==false).length;
+  document.getElementById('irsrc').innerHTML=
+   `<div class="card">${arr.length} sources · ${en} enabled</div>`+
+   '<table><tr><th>Symbol</th><th>Kind</th><th>URL</th><th>Enabled</th></tr>'+
+   arr.slice(0,15).map(x=>`<tr><td>${esc(x.symbol)}</td><td>${esc(x.kind)}</td><td class="muted">${esc((x.url||'').slice(0,80))}</td><td>${x.enabled===false?'no':'yes'}</td></tr>`).join('')+'</table>';
+ }catch(e){document.getElementById('irsrc').innerHTML='<span class="muted">unavailable</span>'}
+ await refreshInvTable();
+}
+loadIntel();
 (async()=>{
  const h=await j('/api/overview');
  document.getElementById('health').innerHTML=
@@ -2012,4 +2073,74 @@ function esc(s){return String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;
  document.getElementById('kb').innerHTML='<table><tr><th>Resource</th><th>Author</th><th>Status</th></tr>'+
   (kb.resources||[]).slice(0,15).map(x=>`<tr><td>${esc(x.title)}</td><td>${esc(x.author||'')}</td><td class="muted">${esc((x.status||'').slice(0,90))}</td></tr>`).join('')+'</table>';
 })();
+
+// --- investigations (global helpers for onclick handlers) ---
+async function refreshInvTable(){
+ const inv=await j('/api/investigations?limit=20').catch(()=>[]);
+ const el=document.getElementById('invtable');
+ if(!el)return;
+ el.innerHTML='<table><tr><th>Query</th><th>Kind</th><th>Status</th><th>Done</th><th>Elapsed</th><th>Created</th><th></th></tr>'+
+  (inv||[]).map(x=>`<tr><td>${esc(x.query)}</td><td>${x.kind}</td><td>${x.status}</td><td>${x.n_completed}/${x.n_tasks}</td><td>${x.elapsed_s??''}s</td><td>${(x.created_at||'').slice(0,16)}</td><td><a href="#" onclick="viewInv('${x.investigation_id}');return false">view</a></td></tr>`).join('')+'</table>';
+}
+async function runInv(){
+ const q=(document.getElementById('invq').value||'').trim();
+ const msg=document.getElementById('invmsg');
+ if(!q){msg.textContent='query required';return}
+ msg.textContent='running…';
+ try{
+  const r=await fetch('/api/investigations',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({query:q,kind:document.getElementById('invk').value,market:'IN'})});
+  const d=await r.json();
+  if(!r.ok){msg.textContent='error: '+(d.detail||r.status);return}
+  msg.textContent=`${d.investigation_id} [${d.status}] ${d.n_tasks} tasks`;
+  await viewInv(d.investigation_id);
+  await refreshInvTable();
+ }catch(e){msg.textContent='request failed: '+e}
+}
+async function loadCompany(){
+ const sym=(document.getElementById('cqsym').value||'').trim().toUpperCase();
+ const el=document.getElementById('company');
+ const msg=document.getElementById('cqmsg');
+ if(!sym){msg.textContent='symbol required';return}
+ msg.textContent='loading…';
+ el.innerHTML='';
+ try{
+  const [own,ins,est]=await Promise.all([
+   j(`/api/intelligence/ownership/${sym}?market=IN`).catch(()=>null),
+   j(`/api/intelligence/insider/${sym}?market=IN`).catch(()=>null),
+   j(`/api/intelligence/event-stats/${sym}?market=IN&recent_days=30`).catch(()=>null)]);
+  let html='';
+  const snap=own&&own.latest;
+  if(snap){
+   html+=`<div class="card"><b>${esc(sym)}</b> ownership @ ${esc(snap.pattern_date)}<div class="muted">promoter ${snap.promoter_pct}% · pledged ${snap.promoter_pledged_pct??'—'}% · FII ${snap.fii_pct??'—'}% · DII ${snap.dii_pct??'—'}% <i>${esc(snap.as_of_note||'')}</i></div></div>`;
+  }else{html+=`<div class="card"><b>${esc(sym)}</b> <span class="muted">no ownership snapshot</span></div>`}
+  const evs=(ins&&ins.events)||[];
+  const pld=(ins&&ins.pledges)||[];
+  html+=`<div class="card">insider/pledge: ${evs.length} events (last 365d) · ${pld.length} pledge snapshots
+   <table><tr><th>Type</th><th>Headline</th><th>Date</th><th>Mat</th></tr>`+
+   evs.slice(0,8).map(e=>`<tr><td>${esc(e.type)}</td><td>${esc(e.headline).slice(0,100)}</td><td>${(e.event_date||'').slice(0,10)}</td><td>${e.materiality}</td></tr>`).join('')+'</table></div>';
+  if(est&&est.n_recent){
+   html+=`<div class="card">recent events (30d): ${est.n_recent}`+
+    Object.entries(est.recent||{}).map(([t,v])=>`<div class="muted">${esc(t)} ×${v.length}</div>`).join('')+'</div>';
+  }
+  const meas=est&&(est.measured||{});
+  const mkeys=Object.keys(meas);
+  if(mkeys.length){
+   html+=`<div class="card">measured type effects:`+
+    mkeys.map(t=>{const m=meas[t];return `<div class="muted">${esc(t)}: CAR ${m.mean_car_post??'—'} t=${m.t_stat??'—'} n=${m.n_evaluated} ${m.usable?'(usable)':'(thin)'}</div>`}).join('')+'</div>';
+  }
+  el.innerHTML=html||'<span class="muted">no intelligence data</span>';
+  msg.textContent='';
+ }catch(e){el.innerHTML='<span class="muted">load failed</span>';msg.textContent=String(e).slice(0,80)}
+}
+async function viewInv(id){
+ const d=await j('/api/investigations/'+id).catch(()=>null);
+ const el=document.getElementById('invdetail');
+ if(!d){el.innerHTML='<span class="muted">not found</span>';return}
+ const f=(d.result&&d.result.findings)||[];
+ const lim=(d.result&&d.result.limitations)||[];
+ el.innerHTML=`<div class="card"><b>${esc(d.query)}</b> [${d.status}] ${d.n_completed}/${d.n_tasks} tasks · ${d.elapsed_s??''}s
+  <div class="muted">${f.map(x=>`${x.ok?'✓':'✗'} ${esc(x.capability)}: ${esc(x.summary||x.error||'')}`).join('<br>')}</div>
+  ${lim.length?`<div class="muted">limits: ${lim.slice(0,4).map(esc).join(' · ')}</div>`:''}</div>`;
+}
 </script></body></html>"""

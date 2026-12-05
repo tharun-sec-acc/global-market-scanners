@@ -229,6 +229,21 @@ Useful endpoints (all GET unless noted):
 .\.venv\Scripts\python.exe -m apex alt-fetch secfacts 0000320193
 # key-gated sources report honest needs_key errors (see SOURCE_STATUS.md)
 # worker: python -m apex worker gdelt_news --once  (GDELT → NewsItem)
+
+# INTELLIGENCE LAYER — orchestrated investigations + measured event stats
+.\.venv\Scripts\python.exe -m apex investigate RELIANCE -k company
+.\.venv\Scripts\python.exe -m apex investigate "order win" -k event -m IN
+.\.venv\Scripts\python.exe -m apex evidence symbol RELIANCE --days 90
+.\.venv\Scripts\python.exe -m apex evidence investigation <id>   # task trail
+.\.venv\Scripts\python.exe -m apex event-stats -m IN --recompute
+.\.venv\Scripts\python.exe -m apex event-stats -m US
+
+# IR/newsroom source registry (per-company feeds → news_items)
+.\.venv\Scripts\python.exe -m apex ir list
+.\.venv\Scripts\python.exe -m apex ir add RELIANCE `
+    https://www.ril.com/investors/investor-relations --kind html
+.\.venv\Scripts\python.exe -m apex ir crawl -m IN     # = worker ir_pages
+.\.venv\Scripts\python.exe -m apex ir toggle <source_id> --off
 ```
 
 ## 3. The screener bridge (secondary project, vendored)

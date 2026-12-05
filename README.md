@@ -206,6 +206,8 @@ python -m apex api                     # FastAPI dashboard on :8000
 python -m apex investigate RELIANCE -k company   # orchestrated investigation
 python -m apex evidence symbol RELIANCE          # provenance trail
 python -m apex event-stats --recompute           # measured post-event returns
+python -m apex ir add RELIANCE https://www.ril.com/investors/investor-relations
+python -m apex ir crawl                         # poll registered IR sources
 ```
 
 Worker state (heartbeats, checkpoints, retries) lives in `data/`; prices in

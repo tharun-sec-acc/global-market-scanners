@@ -153,11 +153,16 @@ def test_snapshot_decisions_immutable():
     from apex.ml import contracts
 
     init_db()
+    # unique symbol per run: rows key on (as_of_date, market, symbol,
+    # horizon), so a fixed symbol accumulates one row per day and the
+    # count assertion below flakes on shared/persistent test DBs.
+    import uuid
+    sym = f"T{uuid.uuid4().hex[:10].upper()}"
     payload = {
         "market": "US", "horizon": "20d",
         "meta": {"coef": {"p_a": 1.0}, "members": ["a"]},
         "decisions": [
-            {"symbol": "TESTSYM1", "direction": "UP",
+            {"symbol": sym, "direction": "UP",
              "direction_reason": "test", "p_up": 0.7, "p_down": 0.3,
              "p_neutral": 0.1, "p_outperform": 0.7,
              "expected_return": 0.05, "expected_excess_return": 0.05,
@@ -176,7 +181,7 @@ def test_snapshot_decisions_immutable():
     with SessionLocal() as s:
         from apex.models import DirectionPrediction
         n = s.query(DirectionPrediction).filter_by(
-            symbol="TESTSYM1").count()
+            symbol=sym).count()
     assert n == 1  # immutable — exactly one row ever
 
 
